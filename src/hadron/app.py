@@ -1,13 +1,14 @@
-from pickletools import optimize
 import threading
 import time
-from typing import List
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import libcamera
 import uvicorn
 from carController import RobotCar
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from joystickController import JoystickReader
@@ -17,17 +18,22 @@ from picamera2.encoders import JpegEncoder
 from picamera2.outputs import FileOutput
 from streamOutput import StreamingOutput
 
+SOURCE_DIR = Path(__file__).parent
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    """Démarre la caméra avec le serveur, et la libère à l'arrêt."""
+    camera_manager.setup_camera()
+    yield
+    camera_manager.cleanup()
+
+
 # Initialisation de FastAPI
-app = FastAPI()
+app = FastAPI(lifespan=lifespan)
 
-# Modifier le chemin des fichiers statiques pour utiliser un chemin absolu
-import os
-static_path = os.path.join(os.path.dirname(__file__), "static")
-app.mount("/static", StaticFiles(directory=static_path), name="static")
-
-# Utiliser le même principe pour les templates
-templates_path = os.path.join(os.path.dirname(__file__), "templates")
-templates = Jinja2Templates(directory=templates_path)
+app.mount("/static", StaticFiles(directory=SOURCE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=SOURCE_DIR / "templates")
 
 ##
 # Our robot instance.
@@ -38,7 +44,6 @@ templates = Jinja2Templates(directory=templates_path)
 robot = RobotCar()
 if robot._dummy:
     print("Adafruit MotorHat not found. Running in dummy mode.")
-
 
 
 ##
@@ -53,24 +58,20 @@ joystick_steering = 0.0
 joystick_active = True  # Deactivate joystick control if you don't want it
 
 
-
 # Déplacer la configuration de la caméra dans une classe
 class CameraManager:
-    def __init__(self):
+    def __init__(self) -> None:
         self.picam2 = None
-        self.output = None
+        self.output = StreamingOutput()
         self.jpeg_encoder = None
 
-    def setup_camera(self):
+    def setup_camera(self) -> None:
         if self.picam2 is not None:
             return
 
         self.picam2 = Picamera2()
         config = self.picam2.create_video_configuration(
-            main={
-                "size": (320, 240),
-                "format": "RGB888"
-            },
+            main={"size": (320, 240), "format": "RGB888"},
             buffer_count=4,
             controls={
                 "FrameRate": 15.0,
@@ -79,41 +80,28 @@ class CameraManager:
                 "NoiseReductionMode": controls.draft.NoiseReductionModeEnum.Minimal,
                 "Brightness": 0.5,
                 "Contrast": 1.1,
-            }
+            },
         )
         config["transform"] = libcamera.Transform(hflip=1, vflip=1)
         self.picam2.configure(config)
-        self.output = StreamingOutput()
-        
         self.jpeg_encoder = JpegEncoder(q=70)
-        
-        self.picam2.start_recording(
-            encoder=self.jpeg_encoder,
-            output=FileOutput(self.output)
-        )
 
-    def cleanup(self):
+        self.picam2.start_recording(encoder=self.jpeg_encoder, output=FileOutput(self.output))
+
+    def cleanup(self) -> None:
         if self.picam2:
             try:
                 self.picam2.stop_recording()
                 self.picam2.close()
-            except:
-                pass
+            except Exception as e:
+                print(f"Erreur à l'arrêt de la caméra: {e}")
+
 
 # Créer une instance unique
 camera_manager = CameraManager()
 
-@app.on_event("startup")
-async def startup_event():
-    """Initialisation à l'startup de l'application."""
-    camera_manager.setup_camera()
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Nettoyage à l'arrêt de l'application."""
-    camera_manager.cleanup()
-
-def joystick_control():
+def joystick_control() -> None:
     global joystick_speed, joystick_steering, joystick_active
     try:
         for event in joystick.read_events():
@@ -143,7 +131,7 @@ joystick_thread.start()
 
 
 # Modifier generate_videostream pour utiliser camera_manager
-def generate_videostream():
+def generate_videostream() -> Iterator[bytes]:
     try:
         while True:
             with camera_manager.output.condition:
@@ -152,7 +140,7 @@ def generate_videostream():
                 frame = camera_manager.output.frame
                 if frame is None:
                     continue
-                
+
             yield (
                 b"--frame\r\n"
                 b"Content-Type: image/jpeg\r\n"
@@ -165,20 +153,19 @@ def generate_videostream():
 
 
 @app.get("/")
-async def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+async def index(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "index.html")
 
 
 @app.get("/video_feed")
-async def video_feed():
+async def video_feed() -> StreamingResponse:
     return StreamingResponse(
-        generate_videostream(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        generate_videostream(), media_type="multipart/x-mixed-replace; boundary=frame"
     )
 
 
 @app.get("/command/{cmd}")
-async def command(cmd: str):
+async def command(cmd: str) -> dict[str, str]:
     speed = 0.5
     if cmd == "forward":
         robot.forward(speed)
@@ -200,41 +187,44 @@ async def command(cmd: str):
 
 # WebSocket connection manager
 class ConnectionManager:
-    def __init__(self):
-        self.active_connections: List[WebSocket] = []
+    def __init__(self) -> None:
+        self.active_connections: list[WebSocket] = []
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
         self.active_connections.append(websocket)
 
-    def disconnect(self, websocket: WebSocket):
+    def disconnect(self, websocket: WebSocket) -> None:
         self.active_connections.remove(websocket)
 
-    async def broadcast(self, message: str):
+    async def broadcast(self, message: str) -> None:
         for connection in self.active_connections:
             await connection.send_text(message)
+
 
 manager = ConnectionManager()
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
+async def websocket_endpoint(websocket: WebSocket) -> None:
     await manager.connect(websocket)
     try:
         while True:
             # Envoi du statut
-            await websocket.send_json({
-                "connected": not robot._dummy,
-                "speed": joystick_speed,
-                "steering": joystick_steering
-            })
-            
+            await websocket.send_json(
+                {
+                    "connected": not robot._dummy,
+                    "speed": joystick_speed,
+                    "steering": joystick_steering,
+                }
+            )
+
             # Réception des commandes
             data = await websocket.receive_json()
             if "command" in data:
                 cmd = data["command"]
                 value = data.get("value", 0.5)
-                
+
                 if cmd == "steer":
                     speed = data.get("speed", 0.3)
                     direction = data.get("direction", 0)
@@ -243,12 +233,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     getattr(robot, cmd)(value)
                 elif cmd == "stop":
                     robot.stop()
-                
-                await websocket.send_json({
-                    "status": "ok",
-                    "command": cmd,
-                    "value": value
-                })
+
+                await websocket.send_json({"status": "ok", "command": cmd, "value": value})
     except Exception as e:
         print(f"WebSocket error: {e}")
         robot.stop()
@@ -256,29 +242,13 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 
-import gc
-
-def cleanup_resources():
-    """Nettoie les ressources système."""
-    try:
-        picam2.stop_recording()
-        picam2.close()
-        gc.collect()  # Force la collecte des déchets
-    except:
-        pass
-
-# Ajoutez ceci à la fin du fichier
-import atexit
-atexit.register(cleanup_resources)
-
-
 # Modifier le démarrage pour n'utiliser qu'un seul worker
 if __name__ == "__main__":
     uvicorn.run(
         "app:app",
-        host="0.0.0.0",
+        host="0.0.0.0",  # noqa: S104 - le robot se pilote depuis le réseau local
         port=5000,
         reload=False,
         workers=1,  # Réduit à 1 worker
-        loop="uvloop"
+        loop="uvloop",
     )

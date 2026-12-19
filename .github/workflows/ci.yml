@@ -1,0 +1,86 @@
+# Intégration continue : vérifie chaque pull request sur une machine neuve.
+# Les mêmes commandes tournent en local (voir README.md, « Development »).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Le workflow lit le code et rien d'autre : aucun droit d'écriture, aucun secret.
+permissions:
+  contents: read
+
+# Un nouveau push sur la même branche annule l'exécution précédente, devenue inutile.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifications:
+    name: Lint et tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # Les actions sont épinglées par empreinte de commit : une étiquette comme « v7 »
+      # peut être déplacée par son auteur, une empreinte ne le peut pas.
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+
+      # --locked échoue si uv.lock ne correspond plus à pyproject.toml.
+      # uv installe aussi la version de Python demandée par .python-version.
+      # L'extra « robot » reste de côté : ses paquets ne se compilent que sur un Raspberry Pi.
+      - name: Installer les dépendances
+        run: uv sync --locked
+
+      - name: Lint (ruff)
+        run: uv run ruff check .
+
+      - name: Formatage (ruff)
+        run: uv run ruff format --check .
+
+      - name: Typage (ty)
+        run: uv run ty check
+
+      # Échoue aussi si la couverture passe sous le seuil de pyproject.toml.
+      - name: Tests et couverture (pytest)
+        run: uv run pytest -q --cov
+
+  secrets:
+    name: Recherche de secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # Empreinte publiée par gitleaks pour l'archive linux_x64 de cette version.
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+    steps:
+      # fetch-depth: 0 récupère tout l'historique : un secret peut se cacher
+      # dans un commit intermédiaire, pas seulement dans le dernier.
+      - name: Récupérer tout l'historique
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Le binaire est refusé si son empreinte ne correspond pas à celle attendue.
+      - name: Installer gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --silent --show-error --fail --location --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}" gitleaks
+
+      - name: Chercher des secrets (gitleaks)
+        run: '"${RUNNER_TEMP}/gitleaks" git --redact --no-banner'

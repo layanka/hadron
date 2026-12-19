@@ -1,0 +1,65 @@
+# Chaque lundi : signale les versions écrites en dur que Dependabot ne suit pas
+# (gitleaks et uv dans les workflows).
+# Le résultat tient dans une seule issue : créée au premier retard, réécrite à chaque
+# passage, fermée quand tout est à jour. Elle ne s'empile donc jamais.
+name: Versions hors Dependabot
+
+on:
+  schedule:
+    # Lundi, 12 h UTC : 7 h à Montréal en hiver, 8 h en été. Le cron de GitHub ignore les fuseaux.
+    - cron: "0 12 * * 1"
+  # Permet aussi de le lancer à la main : onglet Actions, ou `gh workflow run versions.yml`.
+  workflow_dispatch:
+
+# Écrit uniquement des issues, jamais le code.
+permissions:
+  contents: read
+  issues: write
+
+# Deux passages en même temps créeraient deux issues.
+concurrency:
+  group: versions
+  cancel-in-progress: false
+
+jobs:
+  verifier:
+    name: Chercher les versions en retard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITRE: Versions en retard hors Dependabot
+      ETIQUETTE: mise-à-jour
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+
+      # Le script n'utilise que la bibliothèque standard : rien à installer.
+      # Il échoue, et GitHub prévient par courriel, si une version épinglée devient illisible.
+      - name: Comparer aux versions publiées
+        run: uv run --no-project --python 3.13 scripts/stale_versions.py > "${RUNNER_TEMP}/rapport.md"
+
+      - name: Tenir l'issue à jour
+        run: |
+          rapport="${RUNNER_TEMP}/rapport.md"
+          issue=$(gh issue list --state open --label "${ETIQUETTE}" \
+            --search "in:title \"${TITRE}\"" --json number --jq '.[0].number // empty')
+
+          if [ -s "${rapport}" ]; then
+            if [ -n "${issue}" ]; then
+              gh issue edit "${issue}" --body-file "${rapport}"
+            else
+              gh issue create --title "${TITRE}" --label "${ETIQUETTE}" --body-file "${rapport}"
+            fi
+          elif [ -n "${issue}" ]; then
+            gh issue close "${issue}" --comment "Tout est à jour : plus aucune version en retard."
+          fi

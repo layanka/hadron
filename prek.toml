@@ -1,0 +1,103 @@
+# Vérifications lancées par git avant chaque commit et chaque push.
+# Installation, une fois par clone : `prek install`
+# Tout lancer à la main : `prek run --all-files`
+#:schema https://www.schemastore.org/prek.json
+
+default_install_hook_types = ["pre-commit", "pre-push"]
+default_stages = ["pre-commit"]
+
+# --- Hooks intégrés à prek : rapides, sans rien télécharger -------------------
+
+[[repos]]
+repo = "builtin"
+
+# Le garde-fou de main : tout changement passe par une branche et une pull request.
+[[repos.hooks]]
+id = "no-commit-to-branch"
+args = ["--branch", "main"]
+
+[[repos.hooks]]
+id = "check-merge-conflict"
+
+[[repos.hooks]]
+id = "check-added-large-files"
+
+[[repos.hooks]]
+id = "detect-private-key"
+
+[[repos.hooks]]
+id = "check-toml"
+
+[[repos.hooks]]
+id = "check-yaml"
+
+# --- Outils du projet : ceux du Brewfile et de uv.lock, donc les mêmes versions partout ---
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "ruff"
+name = "ruff (lint)"
+entry = "uv run ruff check --force-exclude"
+language = "system"
+types_or = ["python", "pyi"]
+
+[[repos.hooks]]
+id = "ruff-format"
+name = "ruff (formatage)"
+entry = "uv run ruff format --check --force-exclude"
+language = "system"
+types_or = ["python", "pyi"]
+
+# Typage : ty lit tout le projet, pas seulement les fichiers du commit.
+[[repos.hooks]]
+id = "ty"
+name = "ty (typage)"
+entry = "uv run ty check"
+language = "system"
+types_or = ["python", "pyi"]
+pass_filenames = false
+
+[[repos.hooks]]
+id = "gitleaks"
+name = "gitleaks (secrets dans le commit)"
+entry = "gitleaks git --pre-commit --staged --redact --no-banner"
+language = "system"
+pass_filenames = false
+always_run = true
+
+[[repos.hooks]]
+id = "actionlint"
+name = "actionlint (workflows GitHub)"
+entry = "actionlint"
+language = "system"
+files = '^\.github/workflows/.*\.ya?ml$'
+
+[[repos.hooks]]
+id = "shellcheck"
+name = "shellcheck (scripts shell)"
+entry = "shellcheck"
+language = "system"
+types = ["shell"]
+
+# --- Avant un push : dernier filet avant que le code quitte le Mac ------------
+
+# Rattrape un secret commité sans les hooks (--no-verify, clone sans `prek install`).
+[[repos.hooks]]
+id = "gitleaks-historique"
+name = "gitleaks (secrets dans l'historique)"
+entry = "gitleaks git --redact --no-banner"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "pas-de-push-sur-main"
+name = "pas de push direct sur main"
+entry = "scripts/refuse-push-main.sh"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]

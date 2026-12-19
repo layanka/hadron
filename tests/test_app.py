@@ -1,0 +1,114 @@
+"""Tests du serveur web : routes, WebSocket, flux vidéo et cycle de vie de la caméra."""
+
+from unittest.mock import MagicMock
+
+import app as server
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def robot(monkeypatch):
+    """Un robot qui note les commandes reçues."""
+
+    class Recorder:
+        _dummy = False
+
+        def __init__(self):
+            self.calls = []
+
+        def __getattr__(self, name):
+            return lambda *args: self.calls.append((name, *args))
+
+    recorder = Recorder()
+    monkeypatch.setattr(server, "robot", recorder)
+    return recorder
+
+
+@pytest.fixture
+def client(robot):
+    with TestClient(server.app) as test_client:
+        yield test_client
+
+
+def test_the_page_and_its_stylesheet_are_served(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Contrôle Hadron" in page.text
+    assert client.get("/static/styles.css").status_code == 200
+
+
+@pytest.mark.parametrize("direction", ["forward", "backward", "left", "right"])
+def test_a_direction_command_moves_the_robot(client, robot, direction):
+    assert client.get(f"/command/{direction}").status_code == 200
+    assert robot.calls == [(direction, 0.5)]
+
+
+def test_the_stop_command_stops_the_robot(client, robot):
+    client.get("/command/stop")
+    assert robot.calls == [("stop",)]
+
+
+def test_an_unknown_command_never_reaches_the_robot(client, robot):
+    assert client.get("/command/explode").json() == {"message": "Commande inconnue"}
+    assert robot.calls == []
+
+
+def test_websocket_commands_drive_the_robot(client, robot):
+    with client.websocket_connect("/ws") as socket:
+        assert socket.receive_json() == {"connected": True, "speed": 0.0, "steering": 0.0}
+        socket.send_json({"command": "steer", "speed": 0.4, "direction": -1})
+        assert socket.receive_json()["status"] == "ok"
+        socket.receive_json()
+        socket.send_json({"command": "forward", "value": 0.2})
+        assert socket.receive_json() == {"status": "ok", "command": "forward", "value": 0.2}
+    assert robot.calls[:2] == [("steer", 0.4, -1), ("forward", 0.2)]
+
+
+def test_the_robot_stops_when_the_websocket_drops(client, robot):
+    with client.websocket_connect("/ws") as socket:
+        socket.receive_json()
+    assert robot.calls == [("stop",)]
+    assert server.manager.active_connections == []
+
+
+@pytest.fixture
+def camera(monkeypatch):
+    """Une caméra neuve, que le serveur ouvrira en créant Picamera2()."""
+    fake = MagicMock()
+    monkeypatch.setattr(server, "Picamera2", lambda: fake)
+    monkeypatch.setattr(server, "camera_manager", server.CameraManager())
+    return fake
+
+
+def test_the_camera_follows_the_life_of_the_server(camera):
+    with TestClient(server.app):
+        camera.start_recording.assert_called_once()
+        camera.close.assert_not_called()
+    camera.close.assert_called_once()
+
+
+def test_a_camera_that_fails_to_stop_does_not_block_the_shutdown(camera, capsys):
+    camera.stop_recording.side_effect = RuntimeError("caméra débranchée")
+    with TestClient(server.app):
+        pass
+    assert "caméra débranchée" in capsys.readouterr().out
+
+
+def test_the_video_stream_wraps_each_frame(monkeypatch):
+    output = server.camera_manager.output
+    # L'attente du flux devient l'arrivée d'une image : ni thread, ni délai.
+    monkeypatch.setattr(output.condition, "wait", lambda timeout: output.write(b"jpeg"))
+    chunk = next(server.generate_videostream())
+    assert chunk.startswith(b"--frame\r\n")
+    assert b"Content-Length: 4\r\n" in chunk
+    assert chunk.endswith(b"\r\njpeg\r\n")
+
+
+def test_joystick_axes_set_speed_and_steering(monkeypatch, robot):
+    events = [{"type": 2, "number": 3, "value": 32767}, {"type": 2, "number": 2, "value": -32767}]
+    monkeypatch.setattr(server.joystick, "read_events", lambda: iter(events))
+    monkeypatch.setattr(server, "joystick_speed", 0.0)
+    monkeypatch.setattr(server, "joystick_steering", 0.0)
+    server.joystick_control()
+    assert robot.calls == [("steer", 1.0, 0.0), ("steer", 1.0, -1.0)]

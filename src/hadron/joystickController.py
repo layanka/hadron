@@ -1,13 +1,14 @@
 import struct
+from collections.abc import Iterator
 
 
 class JoystickReader:
-    def __init__(self, device_path="/dev/input/js0"):
+    def __init__(self, device_path: str = "/dev/input/js0") -> None:
         self.device_path = device_path
         self.EVENT_FORMAT = "IhBB"  # (time, value, type, number)
         self.EVENT_SIZE = struct.calcsize(self.EVENT_FORMAT)
 
-    def read_events(self):
+    def read_events(self) -> Iterator[dict[str, int]]:
         """
         Lit les événements du joystick et les retourne sous forme de dictionnaire.
         """
@@ -20,9 +21,7 @@ class JoystickReader:
                         break
 
                     # Décomposer l'événement
-                    time, value, event_type, number = struct.unpack(
-                        self.EVENT_FORMAT, event
-                    )
+                    time, value, event_type, number = struct.unpack(self.EVENT_FORMAT, event)
 
                     yield {
                         "time": time,
