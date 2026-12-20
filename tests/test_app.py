@@ -152,6 +152,38 @@ def test_an_open_video_stream_ends_with_the_camera(camera):
     assert not viewer.is_alive()
 
 
+@pytest.fixture
+def film(camera, client):
+    """La sortie de la caméra : y écrire une image la propose aux pages."""
+    return server.camera_manager.output
+
+
+def test_the_page_receives_each_frame_it_confirms(client, film):
+    with client.websocket_connect("/video") as page:
+        for frame in (b"une", b"deux", b"trois", b"quatre", b"cinq"):
+            film.write(frame)
+            assert page.receive_bytes() == frame
+            page.send_text("")
+
+
+def test_a_late_page_skips_to_the_latest_frame(client, film):
+    with client.websocket_connect("/video") as page:
+        for _ in range(server.FRAMES_IN_FLIGHT):
+            film.write(b"vue")
+            page.receive_bytes()
+        film.write(b"trop vieille")
+        film.write(b"actuelle")
+        page.send_text("")
+        assert page.receive_bytes() == b"actuelle"
+
+
+def test_waiting_for_a_frame_gives_up_when_the_camera_is_silent():
+    output = server.StreamingOutput()
+    output.write(b"jpeg")
+    assert output.wait_for_frame(seen=0, timeout=0) == (1, b"jpeg")
+    assert output.wait_for_frame(seen=1, timeout=0) == (1, None)
+
+
 SPEED = {"type": 2, "number": 3, "value": 32767}
 STEERING = {"type": 2, "number": 2, "value": -32767}
 BUTTON = {"type": 1, "number": 0, "value": 1}
