@@ -24,6 +24,16 @@ SOURCE_DIR = Path(__file__).parent
 # Levé quand le serveur s'arrête
 stopping = threading.Event()
 
+# Une commande de la manette déjà en cours se termine avant l'arrêt final, jamais après
+drive_lock = threading.Lock()
+
+
+def halt() -> None:
+    """Immobilise le robot pour de bon : la manette ne peut plus relancer les moteurs."""
+    with drive_lock:
+        stopping.set()
+        robot.stop()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -31,9 +41,10 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     stopping.clear()
     camera_manager.setup_camera()
     yield
-    stopping.set()  # la manette ne doit plus relancer les moteurs
-    robot.stop()
-    camera_manager.cleanup()
+    try:
+        halt()
+    finally:
+        camera_manager.cleanup()
 
 
 # Initialisation de FastAPI
@@ -122,8 +133,6 @@ def follow_joystick() -> None:
     try:
         for event in joystick.read_events():
             connected = True
-            if stopping.is_set():
-                break
             if not joystick_active or event["type"] != 2:  # seuls les axes conduisent
                 continue
 
@@ -133,7 +142,10 @@ def follow_joystick() -> None:
                 joystick_speed = event["value"] / 32767.0  # Normalize to [-1, 1]
             else:
                 continue
-            robot.steer(joystick_speed, joystick_steering)
+            with drive_lock:
+                if stopping.is_set():
+                    break
+                robot.steer(joystick_speed, joystick_steering)
 
             # To make sure we don,t overload the CPU
             time.sleep(0.01)
