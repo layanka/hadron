@@ -13,42 +13,100 @@
             </div>
             <div class="controls">
                 <div class="row">
-                    <button onclick="sendCommand('forward')">Avancer</button>
+                    <button data-command="forward">Avancer</button>
                 </div>
                 <div class="row">
-                    <button onclick="sendCommand('left')">Gauche</button>
-                    <button onclick="sendCommand('stop')">Arrêt</button>
-                    <button onclick="sendCommand('right')">Droit</button>
+                    <button data-command="left">Gauche</button>
+                    <button id="stop">Arrêt</button>
+                    <button data-command="right">Droit</button>
                 </div>
                 <div class="row">
-                    <button onclick="sendCommand('backward')">Reculer</button>
+                    <button data-command="backward">Reculer</button>
                 </div>
             </div>
-            <div id="mess"> Ou utilise les flèches du clavier (barre d'espacement pour arrêter)</div>
+            <div id="mess"> Garde un bouton ou une flèche du clavier enfoncés pour rouler, relâche pour arrêter</div>
             <div id="messages"></div>
         </div>
         <script>
-            function sendCommand(command) {
-                fetch('/command/' + command)
-                    .then(response => response.text())
-                    .then(data => {
-                        document.getElementById('messages').innerText = data;
-                    });
+            const ARROWS = {
+                ArrowUp: 'forward',
+                ArrowDown: 'backward',
+                ArrowLeft: 'left',
+                ArrowRight: 'right',
+            };
+
+            // Les commandes partent une à la fois, sinon l'arrêt d'un appui bref pourrait
+            // arriver avant le départ. Seule la plus récente attend son tour.
+            let nextCommand = null;
+            let sending = false;
+
+            async function send(command) {
+                nextCommand = command;
+                if (sending) return;
+                sending = true;
+                while (nextCommand) {
+                    const current = nextCommand;
+                    nextCommand = null;
+                    try {
+                        const response = await fetch('/command/' + current, { keepalive: true });
+                        document.getElementById('messages').innerText = (await response.json()).message;
+                    } catch {
+                        nextCommand ??= current; // un arrêt perdu doit être renvoyé
+                        await new Promise(resolve => setTimeout(resolve, 200));
+                    }
+                }
+                sending = false;
             }
 
-            document.addEventListener('keydown', function(event) {
-                if (event.key === 'ArrowUp') {
-                    sendCommand('forward');
-                } else if (event.key === 'ArrowDown') {
-                    sendCommand('backward');
-                } else if (event.key === 'ArrowLeft') {
-                    sendCommand('left');
-                } else if (event.key === 'ArrowRight') {
-                    sendCommand('right');
-                } else if (event.key === ' ') {
-                    sendCommand('stop');
-                }
+            // Les commandes tenues, la plus récente à la fin : c'est elle que le robot suit.
+            let held = [];
+
+            function press(command) {
+                held = [...held.filter(other => other !== command), command];
+                send(command);
+            }
+
+            function release(command) {
+                if (!held.includes(command)) return;
+                held = held.filter(other => other !== command);
+                send(held.at(-1) ?? 'stop');
+            }
+
+            function releaseAll() {
+                if (held.length === 0) return;
+                held = [];
+                send('stop');
+            }
+
+            for (const button of document.querySelectorAll('[data-command]')) {
+                const command = button.dataset.command;
+                button.addEventListener('pointerdown', event => {
+                    if (event.button !== 0) return;
+                    button.setPointerCapture(event.pointerId); // suit le doigt hors du bouton
+                    press(command);
+                });
+                button.addEventListener('lostpointercapture', () => release(command));
+                button.addEventListener('contextmenu', event => event.preventDefault());
+            }
+
+            document.getElementById('stop').addEventListener('click', () => {
+                held = [];
+                send('stop');
             });
+
+            document.addEventListener('keydown', event => {
+                // macOS ne signale pas le relâchement d'une touche tant que Cmd est enfoncée.
+                if (event.metaKey || event.ctrlKey || event.altKey) return releaseAll();
+                const command = ARROWS[event.key];
+                if (!command) return;
+                event.preventDefault(); // la page ne défile pas
+                if (!event.repeat) press(command);
+            });
+            document.addEventListener('keyup', event => release(ARROWS[event.key]));
+
+            // Page quittée ou cachée : on ne verra pas la touche se relâcher.
+            window.addEventListener('blur', releaseAll);
+            window.addEventListener('pagehide', releaseAll);
         </script>
     </body>
 </html>
