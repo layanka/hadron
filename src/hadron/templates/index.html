@@ -9,7 +9,8 @@
         <h1>Contrôle Hadron!</h1>
         <div class="container">
             <div class="video-container">
-                <img src="{{ url_for('video_feed') }}" width="640" height="360">
+                <canvas id="video" width="640" height="360"></canvas>
+                <div id="video-lost" hidden>Vidéo interrompue, reconnexion…</div>
             </div>
             <div class="controls">
                 <div class="row">
@@ -65,6 +66,51 @@
                 };
             }
 
+            // Sans image pendant ce délai, la vidéo est perdue. Une coupure nette du Wi-Fi ne ferme
+            // aucune connexion : seul ce silence la révèle.
+            const VIDEO_SILENCE = 1500;
+
+            // Ouvrir la connexion peut être plus long : l'abandonner trop tôt, à chaque essai,
+            // empêcherait la vidéo de jamais revenir.
+            const VIDEO_OPENING = 5000;
+
+            const picture = document.getElementById('video').getContext('2d');
+
+            function connectVideo() {
+                const video = new WebSocket(`ws://${location.host}/video`);
+                let silence;
+                let drawing = Promise.resolve(); // une image à la fois, dans l'ordre
+
+                function retry() {
+                    clearTimeout(silence);
+                    video.onopen = video.onmessage = video.onclose = null;
+                    video.close();
+                    document.getElementById('video-lost').hidden = false;
+                    setTimeout(connectVideo, 500);
+                }
+
+                function expectFrame(delay) {
+                    clearTimeout(silence);
+                    silence = setTimeout(retry, delay);
+                }
+
+                async function draw(jpeg) {
+                    const bitmap = await createImageBitmap(jpeg);
+                    picture.drawImage(bitmap, 0, 0);
+                    bitmap.close();
+                    document.getElementById('video-lost').hidden = true;
+                    if (video.readyState === WebSocket.OPEN) video.send(''); // à la suivante
+                }
+
+                video.onopen = () => expectFrame(VIDEO_SILENCE);
+                video.onmessage = ({ data }) => {
+                    expectFrame(VIDEO_SILENCE);
+                    drawing = drawing.then(() => draw(data));
+                };
+                video.onclose = retry;
+                expectFrame(VIDEO_OPENING);
+            }
+
             // Sans connexion, rien à envoyer : le serveur a déjà arrêté le robot.
             function drive() {
                 if (socket.readyState !== WebSocket.OPEN) return;
@@ -89,6 +135,7 @@
             }
 
             connect();
+            connectVideo();
 
             // Le serveur arrête le robot après une seconde de silence (SILENCE_LIMIT).
             setInterval(() => { if (held.length > 0) drive(); }, 250);

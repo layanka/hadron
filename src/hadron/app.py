@@ -8,7 +8,7 @@ from pathlib import Path
 import libcamera
 import uvicorn
 from carController import RobotCar
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -206,6 +206,37 @@ async def video_feed() -> StreamingResponse:
     return StreamingResponse(
         generate_videostream(), media_type="multipart/x-mixed-replace; boundary=frame"
     )
+
+
+# Images envoyées sans attendre la confirmation de la page. Une seule ferait chuter la cadence
+# au rythme des allers-retours du Wi-Fi ; un grand nombre ferait voir le passé après une coupure.
+FRAMES_IN_FLIGHT = 3
+
+
+@app.websocket("/video")
+async def video_websocket(websocket: WebSocket) -> None:
+    """Envoie la vidéo à une page, qui confirme chaque image affichée par un message."""
+    await websocket.accept()
+    slots = asyncio.Semaphore(FRAMES_IN_FLIGHT)
+
+    async def send_frames() -> None:
+        output = camera_manager.output
+        seen = 0
+        while True:
+            await slots.acquire()
+            frame = None
+            while frame is None:
+                seen, frame = await asyncio.to_thread(output.wait_for_frame, seen, timeout=0.5)
+            await websocket.send_bytes(frame)
+
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            sender = tasks.create_task(send_frames())
+            async for _ in websocket.iter_text():
+                slots.release()
+            sender.cancel()
+    except* WebSocketDisconnect:
+        pass  # la page est partie pendant un envoi
 
 
 # Un robot en mouvement s'arrête après ce silence, en secondes. La page répète sa commande
