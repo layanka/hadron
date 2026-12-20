@@ -28,7 +28,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
-    "ty==1.2.0",  # épinglé : préversion, une mise à jour peut changer les diagnostics
+    "ty==1.4.0",  # épinglé : préversion, une mise à jour peut changer les diagnostics
 ]
 
 [tool.ruff]
