@@ -35,52 +35,63 @@
                 ArrowRight: 'right',
             };
 
-            // Les commandes partent une à la fois, sinon l'arrêt d'un appui bref pourrait
-            // arriver avant le départ. Seule la plus récente attend son tour.
-            let nextCommand = null;
-            let sending = false;
-
-            async function send(command) {
-                nextCommand = command;
-                if (sending) return;
-                sending = true;
-                while (nextCommand) {
-                    const current = nextCommand;
-                    nextCommand = null;
-                    try {
-                        const response = await fetch('/command/' + current, {
-                            keepalive: true,
-                            cache: 'no-store', // sinon le navigateur met en file les requêtes identiques
-                            signal: AbortSignal.timeout(1000), // une requête bloquée retiendrait l'arrêt
-                        });
-                        document.getElementById('messages').innerText = (await response.json()).message;
-                    } catch {
-                        nextCommand ??= current; // un arrêt perdu doit être renvoyé
-                        await new Promise(resolve => setTimeout(resolve, 200));
-                    }
-                }
-                sending = false;
-            }
+            const ACTIONS = {
+                forward: 'Avancer',
+                backward: 'Reculer',
+                left: 'Tourner à gauche',
+                right: 'Tourner à droite',
+                stop: "À l'arrêt",
+            };
 
             // Les commandes tenues, la plus récente à la fin : c'est elle que le robot suit.
             let held = [];
+            let socket;
+
+            function show(message) {
+                document.getElementById('messages').innerText = message;
+            }
+
+            // Une seule connexion : les commandes arrivent dans l'ordre où elles partent.
+            function connect() {
+                socket = new WebSocket(`ws://${location.host}/ws`);
+                socket.onopen = () => show('');
+                socket.onmessage = event => {
+                    const { command } = JSON.parse(event.data);
+                    if (command) show('Action en cours: ' + ACTIONS[command]);
+                };
+                socket.onclose = () => {
+                    show('Liaison perdue, reconnexion…');
+                    setTimeout(connect, 500);
+                };
+            }
+
+            // Sans connexion, rien à envoyer : le serveur a déjà arrêté le robot.
+            function drive() {
+                if (socket.readyState !== WebSocket.OPEN) return;
+                socket.send(JSON.stringify({ command: held.at(-1) ?? 'stop' }));
+            }
 
             function press(command) {
                 held = [...held.filter(other => other !== command), command];
-                send(command);
+                drive();
             }
 
             function release(command) {
                 if (!held.includes(command)) return;
                 held = held.filter(other => other !== command);
-                send(held.at(-1) ?? 'stop');
+                drive();
             }
 
             function releaseAll() {
                 if (held.length === 0) return;
                 held = [];
-                send('stop');
+                drive();
             }
+
+            connect();
+
+            // Le serveur arrête le robot après une seconde de silence (SILENCE_LIMIT).
+            setInterval(() => { if (held.length > 0) drive(); }, 250);
 
             for (const button of document.querySelectorAll('[data-command]')) {
                 const command = button.dataset.command;
@@ -95,7 +106,7 @@
 
             document.getElementById('stop').addEventListener('click', () => {
                 held = [];
-                send('stop');
+                drive();
             });
 
             document.addEventListener('keydown', event => {

@@ -1,3 +1,4 @@
+import asyncio
 import threading
 import time
 from collections.abc import AsyncGenerator, Iterator
@@ -167,27 +168,6 @@ async def video_feed() -> StreamingResponse:
     )
 
 
-@app.get("/command/{cmd}")
-async def command(cmd: str) -> dict[str, str]:
-    speed = 0.5
-    if cmd == "forward":
-        robot.forward(speed)
-        return {"message": "Action en cours: Avancer"}
-    elif cmd == "backward":
-        robot.backward(speed)
-        return {"message": "Action en cours: Reculer"}
-    elif cmd == "left":
-        robot.left(speed)
-        return {"message": "Action en cours: Tourner à gauche"}
-    elif cmd == "right":
-        robot.right(speed)
-        return {"message": "Action en cours: Tourner à droite"}
-    elif cmd == "stop":
-        robot.stop()
-        return {"message": "Action en cours: À l'arrêt"}
-    return {"message": "Commande inconnue"}
-
-
 # WebSocket connection manager
 class ConnectionManager:
     def __init__(self) -> None:
@@ -207,10 +187,16 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+# Un robot en mouvement s'arrête après ce silence, en secondes. La page répète sa commande
+# toutes les 250 ms : trop court, un simple ralentissement du Wi-Fi l'arrêterait.
+SILENCE_LIMIT = 1.0
+
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
+    """Suit les commandes d'un client, et arrête le robot dès que ce client se tait ou part."""
     await manager.connect(websocket)
+    moving = False
     try:
         while True:
             # Envoi du statut
@@ -223,7 +209,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             )
 
             # Réception des commandes
-            data = await websocket.receive_json()
+            try:
+                data = await asyncio.wait_for(
+                    websocket.receive_json(), timeout=SILENCE_LIMIT if moving else None
+                )
+            except TimeoutError:
+                print("Liaison silencieuse : arrêt du robot.")
+                robot.stop()
+                moving = False
+                continue
+
             if "command" in data:
                 cmd = data["command"]
                 value = data.get("value", 0.5)
@@ -232,17 +227,20 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     speed = data.get("speed", 0.3)
                     direction = data.get("direction", 0)
                     robot.steer(speed, direction)
+                    moving = True
                 elif cmd in ["forward", "backward", "left", "right"]:
                     getattr(robot, cmd)(value)
+                    moving = True
                 elif cmd == "stop":
                     robot.stop()
+                    moving = False
 
                 await websocket.send_json({"status": "ok", "command": cmd, "value": value})
     except Exception as e:
         print(f"WebSocket error: {e}")
-        robot.stop()
     finally:
         manager.disconnect(websocket)
+        robot.stop()
 
 
 # Modifier le démarrage pour n'utiliser qu'un seul worker
