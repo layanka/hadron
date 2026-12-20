@@ -78,7 +78,7 @@ class CameraManager:
                 "FrameDurationLimits": (66666, 66666),
                 "AfMode": controls.AfModeEnum.Continuous,
                 "NoiseReductionMode": controls.draft.NoiseReductionModeEnum.Minimal,
-                "Brightness": 0.5,
+                "Brightness": 0.0,
                 "Contrast": 1.1,
             },
         )
