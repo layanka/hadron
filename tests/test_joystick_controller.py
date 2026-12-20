@@ -19,6 +19,13 @@ def test_a_missing_controller_is_reported_not_raised(tmp_path, capsys):
     assert "not found" in capsys.readouterr().out
 
 
+def test_a_controller_still_missing_is_reported_once(tmp_path, capsys):
+    reader = JoystickReader(str(tmp_path / "absent"))
+    for _ in range(3):
+        list(reader.read_events())
+    assert capsys.readouterr().out.count("not found") == 1
+
+
 def test_an_unreadable_device_is_reported_not_raised(tmp_path, capsys):
     assert list(JoystickReader(str(tmp_path)).read_events()) == []
     assert "Error accessing" in capsys.readouterr().out

@@ -105,33 +105,42 @@ class CameraManager:
 camera_manager = CameraManager()
 
 
-def joystick_control() -> None:
-    global joystick_speed, joystick_steering, joystick_active
+# Attente entre deux recherches de la manette, en secondes
+RECONNECT_DELAY = 2.0
+
+
+def follow_joystick() -> None:
+    """Suit la manette tant qu'elle est là, et arrête le robot quand elle disparaît."""
+    global joystick_speed, joystick_steering
+    connected = False
     try:
         for event in joystick.read_events():
-            if not joystick_active:
+            connected = True
+            if not joystick_active or event["type"] != 2:  # seuls les axes conduisent
                 continue
 
-            if event["type"] == 2:  # Axis (type 2)
-                if event["number"] == 2:  # Axis 2 (steering left/right)
-                    joystick_steering = event["value"] / 32767.0  # Normalize to [-1, 1]
-                elif event["number"] == 3:  # Axis 3 (speed forward/backward)
-                    joystick_speed = event["value"] / 32767.0  # Normalize to [-1, 1]
-
-            # Send command to robot
+            if event["number"] == 2:  # Axis 2 (steering left/right)
+                joystick_steering = event["value"] / 32767.0  # Normalize to [-1, 1]
+            elif event["number"] == 3:  # Axis 3 (speed forward/backward)
+                joystick_speed = event["value"] / 32767.0  # Normalize to [-1, 1]
+            else:
+                continue
             robot.steer(joystick_speed, joystick_steering)
 
             # To make sure we don,t overload the CPU
             time.sleep(0.01)
-    except KeyboardInterrupt:
-        print("Joystick control stopped.")
-        robot.stop()
+    finally:
+        # Sans manette, ne rien arrêter : le robot est peut-être conduit par la page.
+        if connected:
+            joystick_speed = joystick_steering = 0.0
+            robot.stop()
 
 
-# Read the joystick in a sperate thread
-joystick_thread = threading.Thread(target=joystick_control, daemon=True)
-joystick_thread.start()
-# joystick_thread.join()
+def joystick_control() -> None:
+    """Attend la manette, la suit, et l'attend de nouveau si elle disparaît."""
+    while True:
+        follow_joystick()
+        time.sleep(RECONNECT_DELAY)
 
 
 # Modifier generate_videostream pour utiliser camera_manager
@@ -245,6 +254,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 # Modifier le démarrage pour n'utiliser qu'un seul worker
 if __name__ == "__main__":
+    # Read the joystick in a separate thread
+    threading.Thread(target=joystick_control, daemon=True).start()
     uvicorn.run(
         app,  # et non "app:app", qui chargerait ce module une seconde fois
         host="0.0.0.0",  # noqa: S104 - le robot se pilote depuis le réseau local
