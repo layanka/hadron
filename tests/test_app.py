@@ -1,5 +1,6 @@
 """Tests du serveur web : routes, WebSocket, flux vidéo et cycle de vie de la caméra."""
 
+import threading
 from unittest.mock import MagicMock
 
 import app as server
@@ -95,7 +96,8 @@ def test_a_camera_that_fails_to_stop_does_not_block_the_shutdown(camera, capsys)
     assert "caméra débranchée" in capsys.readouterr().out
 
 
-def test_the_video_stream_wraps_each_frame(monkeypatch):
+def test_the_video_stream_wraps_each_frame(monkeypatch, camera):
+    server.camera_manager.setup_camera()
     output = server.camera_manager.output
     # L'attente du flux devient l'arrivée d'une image : ni thread, ni délai.
     monkeypatch.setattr(output.condition, "wait", lambda timeout: output.write(b"jpeg"))
@@ -103,6 +105,15 @@ def test_the_video_stream_wraps_each_frame(monkeypatch):
     assert chunk.startswith(b"--frame\r\n")
     assert b"Content-Length: 4\r\n" in chunk
     assert chunk.endswith(b"\r\njpeg\r\n")
+
+
+def test_an_open_video_stream_ends_with_the_camera(camera):
+    server.camera_manager.setup_camera()
+    viewer = threading.Thread(target=lambda: list(server.generate_videostream()), daemon=True)
+    viewer.start()
+    server.camera_manager.cleanup()
+    viewer.join(timeout=3)
+    assert not viewer.is_alive()
 
 
 def test_joystick_axes_set_speed_and_steering(monkeypatch, robot):
