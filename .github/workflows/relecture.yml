@@ -1,0 +1,63 @@
+# Relecture : une session neuve de Claude relit chaque pull request et la commente.
+# Elle ne modifie rien et ne fusionne rien. Sa consigne est dans .github/relecture.md.
+#
+# Aucune clé API n'est stockée. GitHub signe un jeton qui prouve d'où vient l'exécution, et
+# Anthropic l'échange contre un accès de quelques minutes. La règle « hadron-relecture », dans
+# la console Anthropic, n'accepte que les pull requests de ce dépôt déclenchées par layanka.
+name: Relecture
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+# Les seuls droits du jeton GitHub, qui expire à la fin du job. L'action le reçoit par
+# github_token : elle ne demande donc pas celui de l'application « Claude », plus étendu.
+permissions:
+  contents: read # lire le code de la PR
+  pull-requests: write # lire la PR et y poster les commentaires
+  issues: read # lire l'issue liée par « Closes #N »
+  id-token: write # demander à GitHub le jeton d'identité ; ne donne aucun droit sur le dépôt
+
+# Un nouveau push annule la relecture en cours : elle porterait sur un diff dépassé.
+concurrency:
+  group: relecture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  relire:
+    name: Relire la PR
+    # Le dépôt est public. Seules les branches du dépôt lui-même sont relues : ni les PR venues
+    # d'une copie (fork), ni celles de Dependabot, que la règle d'Anthropic refuserait aussi.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Personne n'est là pour approuver un outil : tout ce qui n'est pas dans
+      # --allowedTools est refusé. --disallowedTools le redit pour l'écriture et le web.
+      - name: Relire avec Claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          # Des identifiants, pas des secrets : seuls, ils ne donnent aucun accès.
+          anthropic_federation_rule_id: fdrl_015bMHvuyW9SywiztthvyuUJ
+          anthropic_organization_id: 59745834-98cb-4256-8e81-eaeb33e83c88
+          anthropic_service_account_id: svac_013jg2phaWTE5vdf758eZimo
+          anthropic_workspace_id: wrkspc_014Dwst4FnAdFm7xbAxPnywr
+          github_token: ${{ github.token }}
+          prompt: |
+            Dépôt : ${{ github.repository }}
+            Pull request : #${{ github.event.pull_request.number }}
+
+            Relis cette pull request en suivant ta consigne.
+          claude_args: >-
+            --permission-mode default
+            --append-system-prompt-file .github/relecture.md
+            --allowedTools "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch"
