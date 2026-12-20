@@ -1,174 +1,281 @@
 <!DOCTYPE html>
-<html>
+<html lang="fr">
     <head>
-        <title>Hadron Control</title>
-        <!-- Utilisation correcte des fichiers statiques -->
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Contrôle Hadron</title>
         <link href="{{ url_for('static', path='/styles.css') }}" rel="stylesheet">
     </head>
     <body>
-        <h1>Contrôle Hadron!</h1>
-        <div class="container">
-            <div class="video-container">
-                <canvas id="video" width="640" height="360"></canvas>
-                <div id="video-lost" hidden>Vidéo interrompue, reconnexion…</div>
-            </div>
-            <div class="controls">
-                <div class="row">
-                    <button data-command="forward">Avancer</button>
-                </div>
-                <div class="row">
-                    <button data-command="left">Gauche</button>
-                    <button id="stop">Arrêt</button>
-                    <button data-command="right">Droit</button>
-                </div>
-                <div class="row">
-                    <button data-command="backward">Reculer</button>
-                </div>
-            </div>
-            <div id="mess"> Garde un bouton ou une flèche du clavier enfoncés pour rouler, relâche pour arrêter</div>
-            <div id="messages"></div>
+        <div id="state" role="status">Connexion…</div>
+        <div class="stage">
+            <canvas id="video" width="640" height="360"></canvas>
+            <div id="veil" hidden><strong></strong><span>Reconnexion…</span></div>
+        </div>
+        <div class="zone left"><div class="stick"><i></i></div></div>
+        <div class="zone right"><div class="stick"><i></i></div></div>
+        <div class="keys">
+            <button data-key="ArrowUp" aria-label="Avancer">▲</button>
+            <button data-key="ArrowLeft" aria-label="Gauche">◀</button>
+            <button data-key="ArrowDown" aria-label="Reculer">▼</button>
+            <button data-key="ArrowRight" aria-label="Droite">▶</button>
+            <p>Tiens une flèche pour rouler,<br>relâche pour arrêter.</p>
         </div>
         <script>
-            const ARROWS = {
-                ArrowUp: 'forward',
-                ArrowDown: 'backward',
-                ArrowLeft: 'left',
-                ArrowRight: 'right',
-            };
+            // --- Liaison avec le robot ---
 
-            const ACTIONS = {
-                forward: 'Avancer',
-                backward: 'Reculer',
-                left: 'Tourner à gauche',
-                right: 'Tourner à droite',
-                stop: "À l'arrêt",
-            };
-
-            // Les commandes tenues, la plus récente à la fin : c'est elle que le robot suit.
-            let held = [];
-            let socket;
-
-            function show(message) {
-                document.getElementById('messages').innerText = message;
-            }
-
-            // Une seule connexion : les commandes arrivent dans l'ordre où elles partent.
-            function connect() {
-                socket = new WebSocket(`ws://${location.host}/ws`);
-                socket.onopen = () => show('');
-                socket.onmessage = event => {
-                    const { command } = JSON.parse(event.data);
-                    if (command) show('Action en cours: ' + ACTIONS[command]);
-                };
-                socket.onclose = () => {
-                    show('Liaison perdue, reconnexion…');
-                    setTimeout(connect, 500);
-                };
-            }
-
-            // Sans image pendant ce délai, la vidéo est perdue. Une coupure nette du Wi-Fi ne ferme
-            // aucune connexion : seul ce silence la révèle.
-            const VIDEO_SILENCE = 1500;
+            // Sans message pendant ce délai, la liaison est perdue. Une coupure nette du Wi-Fi ne
+            // ferme aucune connexion : seul ce silence la révèle.
+            const SILENCE = 1500;
 
             // Ouvrir la connexion peut être plus long : l'abandonner trop tôt, à chaque essai,
-            // empêcherait la vidéo de jamais revenir.
-            const VIDEO_OPENING = 5000;
+            // l'empêcherait de jamais revenir.
+            const OPENING = 5000;
 
-            const picture = document.getElementById('video').getContext('2d');
-
-            function connectVideo() {
-                const video = new WebSocket(`ws://${location.host}/video`);
+            // Garde une connexion ouverte vers `path`. `receiver(socket)` rend la fonction qui
+            // traite les messages de cette connexion.
+            function keepOpen(path, receiver, lost) {
+                const socket = new WebSocket(`ws://${location.host}${path}`);
+                const receive = receiver(socket);
                 let silence;
-                let drawing = Promise.resolve(); // une image à la fois, dans l'ordre
 
                 function retry() {
                     clearTimeout(silence);
-                    video.onopen = video.onmessage = video.onclose = null;
-                    video.close();
-                    document.getElementById('video-lost').hidden = false;
-                    setTimeout(connectVideo, 500);
+                    socket.onopen = socket.onmessage = socket.onclose = null;
+                    socket.close();
+                    lost();
+                    setTimeout(keepOpen, 500, path, receiver, lost);
                 }
 
-                function expectFrame(delay) {
+                function expectMessage(delay) {
                     clearTimeout(silence);
                     silence = setTimeout(retry, delay);
                 }
+
+                socket.onopen = () => expectMessage(SILENCE);
+                socket.onmessage = ({ data }) => {
+                    expectMessage(SILENCE);
+                    receive(data);
+                };
+                socket.onclose = retry;
+                expectMessage(OPENING);
+            }
+
+            // --- Ce que la page affiche ---
+
+            const STATES = {
+                ready: 'Connecté',
+                controller: 'Manette active',
+                'no-motors': 'Moteurs non détectés',
+                lost: 'Liaison perdue',
+            };
+
+            const badge = document.getElementById('state');
+            const veil = document.getElementById('veil');
+            let videoLost = false;
+
+            function showVeil() {
+                const linkLost = document.body.dataset.state === 'lost';
+                veil.hidden = !linkLost && !videoLost;
+                veil.firstChild.textContent = linkLost ? 'Le robot s’arrête seul' : 'Vidéo interrompue';
+            }
+
+            function showState(state) {
+                if (document.body.dataset.state === state) return;
+                document.body.dataset.state = state;
+                badge.textContent = STATES[state];
+                showVeil();
+            }
+
+            function showVideoLost(lost) {
+                if (videoLost === lost) return;
+                videoLost = lost;
+                showVeil();
+            }
+
+            // --- Vidéo ---
+
+            const picture = document.getElementById('video').getContext('2d');
+
+            function videoReceiver(socket) {
+                let drawing = Promise.resolve(); // une image à la fois, dans l'ordre
 
                 async function draw(jpeg) {
                     const bitmap = await createImageBitmap(jpeg);
                     picture.drawImage(bitmap, 0, 0);
                     bitmap.close();
-                    document.getElementById('video-lost').hidden = true;
-                    if (video.readyState === WebSocket.OPEN) video.send(''); // à la suivante
+                    if (socket.readyState !== WebSocket.OPEN) return;
+                    showVideoLost(false);
+                    socket.send(''); // à la suivante
                 }
 
-                video.onopen = () => expectFrame(VIDEO_SILENCE);
-                video.onmessage = ({ data }) => {
-                    expectFrame(VIDEO_SILENCE);
-                    drawing = drawing.then(() => draw(data));
-                };
-                video.onclose = retry;
-                expectFrame(VIDEO_OPENING);
+                return jpeg => { drawing = drawing.then(() => draw(jpeg)); };
             }
+
+            // --- Conduite ---
+
+            // Le robot roule tant qu'une commande est tenue : le joystick, ou des flèches.
+            let robot; // la connexion, quand elle est établie
+            let stick = null; // { speed, direction }, de -1 à 1
+            const keys = new Set();
+
+            function heldCommand() {
+                if (stick) return stick;
+                const speed = 0.5 * (keys.has('ArrowUp') - keys.has('ArrowDown'));
+                const turn = keys.has('ArrowRight') - keys.has('ArrowLeft');
+                return { speed, direction: speed ? turn / 2 : turn };
+            }
+
+            const isDriving = () => stick !== null || keys.size > 0;
 
             // Sans connexion, rien à envoyer : le serveur a déjà arrêté le robot.
             function drive() {
-                if (socket.readyState !== WebSocket.OPEN) return;
-                socket.send(JSON.stringify({ command: held.at(-1) ?? 'stop' }));
+                if (robot?.readyState !== WebSocket.OPEN) return;
+                robot.send(JSON.stringify(
+                    isDriving() ? { command: 'steer', ...heldCommand() } : { command: 'stop' }
+                ));
             }
 
-            function press(command) {
-                held = [...held.filter(other => other !== command), command];
+            function showKeys() {
+                for (const button of document.querySelectorAll('[data-key]')) {
+                    button.classList.toggle('held', keys.has(button.dataset.key));
+                }
+            }
+
+            function press(key) {
+                if (!robot) return;
+                keys.add(key);
+                showKeys();
                 drive();
             }
 
-            function release(command) {
-                if (!held.includes(command)) return;
-                held = held.filter(other => other !== command);
+            function release(key) {
+                if (!keys.delete(key)) return;
+                showKeys();
+                drive();
+            }
+
+            function moveStick(position) {
+                const started = stick === null;
+                stick = position;
+                if (started) drive(); // ensuite, la répétition suffit
+            }
+
+            // Remet le joystick à sa place : il ne conduit plus, même si le pouce est encore posé.
+            function dropStick() {
+                stick = null;
+                for (const base of document.querySelectorAll('.stick')) {
+                    base.classList.remove('held');
+                    base.style.left = base.style.top = base.firstElementChild.style.transform = '';
+                }
+            }
+
+            function releaseStick() {
+                if (stick === null) return;
+                dropStick();
                 drive();
             }
 
             function releaseAll() {
-                if (held.length === 0) return;
-                held = [];
+                if (!isDriving()) return;
+                dropStick();
+                keys.clear();
+                showKeys();
                 drive();
             }
 
-            connect();
-            connectVideo();
+            // Suit le joystick, et rassure le serveur : il arrête le robot après une seconde de
+            // silence (SILENCE_LIMIT).
+            setInterval(() => { if (isDriving()) drive(); }, 50);
 
-            // Le serveur arrête le robot après une seconde de silence (SILENCE_LIMIT).
-            setInterval(() => { if (held.length > 0) drive(); }, 250);
+            function robotReceiver(socket) {
+                return data => {
+                    const { motors, controller } = JSON.parse(data);
+                    if (motors === undefined) return; // la réponse à une commande
+                    robot = socket;
+                    showState(!motors ? 'no-motors' : controller ? 'controller' : 'ready');
+                };
+            }
 
-            for (const button of document.querySelectorAll('[data-command]')) {
-                const command = button.dataset.command;
+            // Après une coupure, il faut reprendre la commande : le robot ne repart pas seul.
+            function robotLost() {
+                robot = undefined;
+                releaseAll();
+                showState('lost');
+            }
+
+            keepOpen('/ws', robotReceiver, robotLost);
+            keepOpen('/video', videoReceiver, () => showVideoLost(true));
+
+            // --- Joystick tactile : il se place là où le pouce se pose ---
+
+            const DEAD_ZONE = 0.12; // un pouce posé n'est jamais parfaitement immobile
+
+            for (const zone of document.querySelectorAll('.zone')) {
+                const base = zone.querySelector('.stick');
+                const knob = base.firstElementChild;
+                let center;
+                let finger; // les autres doigts posés sur la zone ne comptent pas
+
+                function follow({ clientX, clientY }) {
+                    const radius = base.offsetWidth / 2;
+                    let x = (clientX - center.x) / radius;
+                    let y = (clientY - center.y) / radius;
+                    const reach = Math.hypot(x, y);
+                    if (reach > 1) {
+                        x /= reach;
+                        y /= reach;
+                    }
+                    knob.style.transform = `translate(${x * radius}px, ${y * radius}px)`;
+                    moveStick(reach < DEAD_ZONE ? { speed: 0, direction: 0 } : { speed: -y, direction: x });
+                }
+
+                zone.addEventListener('pointerdown', event => {
+                    if (!robot || isDriving()) return;
+                    const box = zone.getBoundingClientRect();
+                    finger = event.pointerId;
+                    center = { x: event.clientX, y: event.clientY };
+                    base.style.left = `${center.x - box.left}px`;
+                    base.style.top = `${center.y - box.top}px`;
+                    base.classList.add('held');
+                    zone.setPointerCapture(finger); // suit le doigt hors de la zone
+                    follow(event);
+                });
+                zone.addEventListener('pointermove', event => {
+                    if (stick && event.pointerId === finger) follow(event);
+                });
+                zone.addEventListener('lostpointercapture', event => {
+                    if (event.pointerId === finger) releaseStick();
+                });
+            }
+
+            // --- Flèches, au clavier ou à la souris ---
+
+            const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+            for (const button of document.querySelectorAll('[data-key]')) {
+                const { key } = button.dataset;
                 button.addEventListener('pointerdown', event => {
                     if (event.button !== 0) return;
-                    button.setPointerCapture(event.pointerId); // suit le doigt hors du bouton
-                    press(command);
+                    button.setPointerCapture(event.pointerId); // suit la souris hors du bouton
+                    press(key);
                 });
-                button.addEventListener('lostpointercapture', () => release(command));
-                button.addEventListener('contextmenu', event => event.preventDefault());
+                button.addEventListener('lostpointercapture', () => release(key));
             }
-
-            document.getElementById('stop').addEventListener('click', () => {
-                held = [];
-                drive();
-            });
 
             document.addEventListener('keydown', event => {
                 // macOS ne signale pas le relâchement d'une touche tant que Cmd est enfoncée.
                 if (event.metaKey || event.ctrlKey || event.altKey) return releaseAll();
-                const command = ARROWS[event.key];
-                if (!command) return;
-                event.preventDefault(); // la page ne défile pas
-                if (!event.repeat) press(command);
+                if (!ARROWS.includes(event.key)) return;
+                event.preventDefault();
+                if (!event.repeat) press(event.key);
             });
-            document.addEventListener('keyup', event => release(ARROWS[event.key]));
+            document.addEventListener('keyup', event => release(event.key));
 
-            // Page quittée ou cachée : on ne verra pas la touche se relâcher.
+            // Page quittée ou cachée : on ne verra pas la commande se relâcher.
             window.addEventListener('blur', releaseAll);
             window.addEventListener('pagehide', releaseAll);
+            document.addEventListener('contextmenu', event => event.preventDefault());
         </script>
     </body>
 </html>

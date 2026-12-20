@@ -4,7 +4,7 @@ The goal is to build a robot with more and more capabilities.
 
 At this point (March 2025), the robot:
   - Is programmed with Python
-  - Can be controlled through a web page (Flask server) which allows to control it via buttons on the web page, your keyboard or a bluetooth game controller.
+  - Can be controlled through a web page (Flask server) which allows to control it via a touch joystick on your phone, the arrow keys of your keyboard or a bluetooth game controller.
   - Streams live video on the web page
 
 #### For hardware, it is based on:

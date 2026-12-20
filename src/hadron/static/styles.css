@@ -1,69 +1,196 @@
+:root {
+    --ground: #141416;
+    --key: #3a3a3f;
+    --accent: #ffd02e;
+    --state: #8d8d94;
+}
+[data-state="ready"] { --state: #3ecf7a; }
+[data-state="controller"] { --state: #5fb0ff; }
+[data-state="no-motors"] { --state: #ffb020; }
+[data-state="lost"] { --state: #ff4d4d; }
+
+* {
+    box-sizing: border-box;
+}
+
+/* Tout tient à l'écran. Tenir une commande ne doit ni défiler, ni zoomer, ni sélectionner. */
 body {
-    font-family: Arial, sans-serif;
-    text-align: center;
-    background-color: #f0f0f0;
-}
-h1 {
-    color: #333;
-}
-.container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    margin-top: 20px;
-}
-.video-container {
-    position: relative;
-    margin-bottom: 20px;
-}
-/* Recouvre l'image figée : on ne doit pas conduire en la croyant à jour. */
-#video-lost:not([hidden]) {
-    position: absolute;
+    position: fixed;
     inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: rgb(0 0 0 / 75%);
+    margin: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--ground);
     color: white;
-    font-size: 18px;
-}
-#video {
-    display: block;
-}
-.controls {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-}
-.row {
-    display: flex;
-    justify-content: center;
-    gap: 10px;
-}
-.controls button {
-    padding: 10px 20px;
-    font-size: 16px;
-    cursor: pointer;
-    border: none;
-    border-radius: 5px;
-    background-color: #007bff;
-    color: white;
-    /* Tenir un bouton au doigt ne doit ni faire défiler la page, ni sélectionner le texte */
+    font: 16px/1.4 system-ui, sans-serif;
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
-.controls button:hover {
-    background-color: #0056b3;
+
+/* Le contour se voit du coin de l'œil, sans quitter la vidéo du regard. */
+body:is([data-state="controller"], [data-state="no-motors"], [data-state="lost"])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border: 5px solid var(--state);
+    pointer-events: none;
 }
-#messages {
-    margin-top: 20px;
+
+#state {
+    position: absolute;
+    z-index: 2;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 14px 6px 11px;
+    border-radius: 99px;
+    background: rgb(20 20 22 / 85%);
+    font-weight: 600;
+    white-space: nowrap;
+}
+#state::before {
+    content: "";
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--state);
+}
+
+.stage {
+    position: relative;
+    min-height: 0;
+}
+#video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+/* Recouvre l'image figée : on ne doit pas conduire en la croyant à jour. */
+#veil {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 20px;
+    background: rgb(0 0 0 / 75%);
+    text-align: center;
+}
+#veil[hidden] {
+    display: none;
+}
+#veil strong {
+    font-size: 26px;
+}
+
+/* Ordinateur : les flèches du clavier, rappelées à l'écran */
+.keys {
+    display: grid;
+    grid-template-columns: repeat(3, 56px) auto;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 10px 14px;
+}
+.keys button {
+    height: 44px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--key);
+    color: white;
     font-size: 18px;
-    color: #333;
+    cursor: pointer;
 }
-#mess {
-    margin-top: 20px;
-    font-size: 16px;
-    color: #333;
+.keys button.held {
+    background: var(--accent);
+    color: black;
+}
+.keys [data-key="ArrowUp"] { grid-area: 1 / 2; }
+.keys [data-key="ArrowLeft"] { grid-area: 2 / 1; }
+.keys [data-key="ArrowDown"] { grid-area: 2 / 2; }
+.keys [data-key="ArrowRight"] { grid-area: 2 / 3; }
+.keys p {
+    grid-area: 1 / 4 / 3 / 5;
+    margin: 0 0 0 20px;
+}
+
+/* Téléphone : un joystick sous chaque pouce, par-dessus les côtés de la vidéo */
+.zone {
+    display: none;
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    bottom: 0;
+    width: 50%;
+    touch-action: none;
+}
+.zone.left { left: 0; }
+.zone.right { right: 0; }
+
+.stick {
+    position: absolute;
+    top: calc(100% - 84px);
+    width: 136px;
+    height: 136px;
+    margin: -68px 0 0 -68px;
+    border: 3px solid rgb(255 255 255 / 60%);
+    border-radius: 50%;
+    background: rgb(20 20 22 / 35%);
+    pointer-events: none;
+}
+.left .stick { left: 84px; }
+.right .stick { left: calc(100% - 84px); }
+.stick i {
+    position: absolute;
+    inset: 27%;
+    border-radius: 50%;
+    background: var(--accent);
+}
+.stick:not(.held) {
+    opacity: 0.6;
+}
+.stick.held {
+    border-color: var(--accent);
+}
+:is([data-state="controller"], [data-state="lost"]) .stick:not(.held) {
+    opacity: 0.25;
+}
+
+@media (pointer: coarse) {
+    .keys { display: none; }
+    .zone { display: block; }
+}
+
+/* À la verticale, un seul joystick, dans toute la place sous la vidéo */
+@media (pointer: coarse) and (orientation: portrait) {
+    body {
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+    .stage {
+        margin-top: 60px;
+        aspect-ratio: 16 / 9;
+        max-height: 60vh;
+    }
+    .zone {
+        position: relative;
+        width: auto;
+    }
+    .zone.left { display: none; }
+    .stick {
+        width: 190px;
+        height: 190px;
+        margin: -95px 0 0 -95px;
+    }
+    .right .stick {
+        top: 50%;
+        left: 50%;
+    }
 }

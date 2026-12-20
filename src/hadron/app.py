@@ -2,7 +2,7 @@ import asyncio
 import threading
 import time
 from collections.abc import AsyncGenerator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import libcamera
@@ -75,6 +75,7 @@ if robot._dummy:
 joystick = JoystickReader("/dev/input/js0")
 joystick_speed = 0.0
 joystick_steering = 0.0
+joystick_connected = False
 joystick_active = True  # Deactivate joystick control if you don't want it
 
 
@@ -136,11 +137,10 @@ RECONNECT_DELAY = 2.0
 
 def follow_joystick() -> None:
     """Suit la manette tant qu'elle est là, et arrête le robot quand elle disparaît."""
-    global joystick_speed, joystick_steering
-    connected = False
+    global joystick_speed, joystick_steering, joystick_connected
     try:
         for event in joystick.read_events():
-            connected = True
+            joystick_connected = True
             if not joystick_active or event["type"] != 2:  # seuls les axes conduisent
                 continue
 
@@ -159,7 +159,8 @@ def follow_joystick() -> None:
             time.sleep(0.01)
     finally:
         # Sans manette, ne rien arrêter : le robot est peut-être conduit par la page.
-        if connected:
+        if joystick_connected:
+            joystick_connected = False
             joystick_speed = joystick_steering = 0.0
             robot.stop()
 
@@ -240,57 +241,70 @@ async def video_websocket(websocket: WebSocket) -> None:
 
 
 # Un robot en mouvement s'arrête après ce silence, en secondes. La page répète sa commande
-# toutes les 250 ms : trop court, un simple ralentissement du Wi-Fi l'arrêterait.
+# toutes les 50 ms : trop court, un simple ralentissement du Wi-Fi l'arrêterait.
 SILENCE_LIMIT = 1.0
+
+# Délai entre deux états envoyés à la page, en secondes. La page croit la liaison perdue après
+# 1,5 s sans message : en garder plusieurs dans ce délai.
+STATE_PERIOD = 0.5
+
+
+async def report_state(websocket: WebSocket) -> None:
+    """Dit régulièrement à la page ce qui peut conduire le robot."""
+    with suppress(WebSocketDisconnect):
+        while True:
+            await websocket.send_json(
+                {"motors": not robot._dummy, "controller": joystick_connected}
+            )
+            await asyncio.sleep(STATE_PERIOD)
+
+
+async def follow_commands(websocket: WebSocket) -> None:
+    """Exécute les commandes de la page, et arrête le robot si elle se tait en roulant."""
+    moving = False
+    while True:
+        try:
+            data = await asyncio.wait_for(
+                websocket.receive_json(), timeout=SILENCE_LIMIT if moving else None
+            )
+        except TimeoutError:
+            print("Liaison silencieuse : arrêt du robot.")
+            robot.stop()
+            moving = False
+            continue
+
+        if "command" in data:
+            cmd = data["command"]
+            value = data.get("value", 0.5)
+
+            if cmd == "steer":
+                speed = data.get("speed", 0.3)
+                direction = data.get("direction", 0)
+                robot.steer(speed, direction)
+                moving = True
+            elif cmd in ["forward", "backward", "left", "right"]:
+                getattr(robot, cmd)(value)
+                moving = True
+            elif cmd == "stop":
+                robot.stop()
+                moving = False
+
+            await websocket.send_json({"status": "ok", "command": cmd, "value": value})
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    """Suit les commandes d'un client, et arrête le robot dès que ce client se tait ou part."""
+    """Relie une page au robot, et arrête le robot dès que cette page part."""
     await websocket.accept()
-    moving = False
+    reporter = asyncio.create_task(report_state(websocket))
     try:
-        while True:
-            # Envoi du statut
-            await websocket.send_json(
-                {
-                    "connected": not robot._dummy,
-                    "speed": joystick_speed,
-                    "steering": joystick_steering,
-                }
-            )
-
-            # Réception des commandes
-            try:
-                data = await asyncio.wait_for(
-                    websocket.receive_json(), timeout=SILENCE_LIMIT if moving else None
-                )
-            except TimeoutError:
-                print("Liaison silencieuse : arrêt du robot.")
-                robot.stop()
-                moving = False
-                continue
-
-            if "command" in data:
-                cmd = data["command"]
-                value = data.get("value", 0.5)
-
-                if cmd == "steer":
-                    speed = data.get("speed", 0.3)
-                    direction = data.get("direction", 0)
-                    robot.steer(speed, direction)
-                    moving = True
-                elif cmd in ["forward", "backward", "left", "right"]:
-                    getattr(robot, cmd)(value)
-                    moving = True
-                elif cmd == "stop":
-                    robot.stop()
-                    moving = False
-
-                await websocket.send_json({"status": "ok", "command": cmd, "value": value})
+        await follow_commands(websocket)
+    except WebSocketDisconnect:
+        pass  # la page est partie
     except Exception as e:
         print(f"WebSocket error: {e}")
     finally:
+        reporter.cancel()
         robot.stop()
 
 

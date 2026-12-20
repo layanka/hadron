@@ -49,6 +49,18 @@ def test_steering_splits_the_direction_between_the_motors(car, crickit):
     assert throttles(crickit) == (-0.75, 0.25)
 
 
-def test_steering_at_full_speed_stays_within_bounds(car, crickit):
-    car.steer(1, 0.5)
-    assert throttles(crickit) == (-1, 0.5)
+@pytest.mark.parametrize(
+    ("speed", "direction", "expected"),
+    [
+        (1, 0.5, (-1, 0.5)),
+        (1, 1, (-1, 0)),
+        (1, -1, (0, 1)),
+        (-1, 1, (0, -1)),
+        (-1, -1, (1, 0)),
+    ],
+)
+def test_steering_at_full_speed_turns_as_much_on_both_sides(
+    car, crickit, speed, direction, expected
+):
+    car.steer(speed, direction)
+    assert throttles(crickit) == expected

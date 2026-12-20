@@ -40,11 +40,17 @@ def test_the_page_and_its_stylesheet_are_served(client):
     assert client.get("/static/styles.css").status_code == 200
 
 
+def reply(socket):
+    """La prochaine réponse à une commande, sans les états envoyés entre-temps."""
+    while "status" not in (message := socket.receive_json()):
+        pass
+    return message
+
+
 def send(socket, command):
     """Envoie une commande, et attend que le serveur l'ait traitée."""
-    socket.receive_json()  # le statut, envoyé avant chaque commande
     socket.send_json({"command": command})
-    return socket.receive_json()
+    return reply(socket)
 
 
 @pytest.mark.parametrize("direction", ["forward", "backward", "left", "right"])
@@ -71,8 +77,7 @@ def test_a_moving_robot_stops_when_its_driver_goes_silent(client, robot, monkeyp
     monkeypatch.setattr(server, "SILENCE_LIMIT", 0.05)
     with client.websocket_connect("/ws") as socket:
         send(socket, command)
-        socket.receive_json()
-        socket.receive_json()  # le statut suivant ne vient qu'après l'arrêt
+        time.sleep(0.2)
         assert [name for name, *_ in robot.calls] == [command, "stop"]
 
 
@@ -87,13 +92,32 @@ def test_the_silence_of_an_idle_page_leaves_the_robot_to_others(client, robot, m
 
 def test_websocket_commands_drive_the_robot(client, robot):
     with client.websocket_connect("/ws") as socket:
-        assert socket.receive_json() == {"connected": True, "speed": 0.0, "steering": 0.0}
         socket.send_json({"command": "steer", "speed": 0.4, "direction": -1})
-        assert socket.receive_json()["status"] == "ok"
-        socket.receive_json()
+        assert reply(socket)["status"] == "ok"
         socket.send_json({"command": "forward", "value": 0.2})
-        assert socket.receive_json() == {"status": "ok", "command": "forward", "value": 0.2}
+        assert reply(socket) == {"status": "ok", "command": "forward", "value": 0.2}
     assert robot.calls[:2] == [("steer", 0.4, -1), ("forward", 0.2)]
+
+
+def test_an_idle_page_keeps_hearing_about_the_robot(client, robot, monkeypatch):
+    monkeypatch.setattr(server, "STATE_PERIOD", 0.01)
+    with client.websocket_connect("/ws") as socket:
+        assert socket.receive_json() == {"motors": True, "controller": False}
+        monkeypatch.setattr(server, "joystick_connected", True)
+        robot._dummy = True
+        while (state := socket.receive_json())["motors"]:
+            pass
+        assert state == {"motors": False, "controller": True}
+
+
+def test_an_unreadable_command_stops_the_robot(client, robot, monkeypatch, capsys):
+    stopped = threading.Event()
+    monkeypatch.setattr(robot, "stop", stopped.set, raising=False)
+    with client.websocket_connect("/ws") as socket:
+        send(socket, "forward")
+        socket.send_text("pas du JSON")
+        assert stopped.wait(timeout=2)
+    assert "WebSocket error" in capsys.readouterr().out
 
 
 def test_the_robot_stops_when_the_websocket_drops(client, robot):
@@ -218,6 +242,19 @@ def test_joystick_axes_set_speed_and_steering(controller, robot):
     controller([SPEED, STEERING])
     server.follow_joystick()
     assert robot.calls[:2] == [("steer", 1.0, 0.0), ("steer", 1.0, -1.0)]
+
+
+def test_the_controller_is_reported_while_it_is_there(controller, robot):
+    seen = []
+
+    def events():
+        yield SPEED
+        seen.append(server.joystick_connected)
+
+    controller(events())
+    server.follow_joystick()
+    assert seen == [True]
+    assert not server.joystick_connected
 
 
 def test_the_robot_stops_when_the_controller_disappears(controller, robot):
