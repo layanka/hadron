@@ -7,6 +7,13 @@ class JoystickReader:
         self.device_path = device_path
         self.EVENT_FORMAT = "IhBB"  # (time, value, type, number)
         self.EVENT_SIZE = struct.calcsize(self.EVENT_FORMAT)
+        self.last_report = ""
+
+    def report(self, message: str) -> None:
+        """Affiche l'état de la manette quand il change, et non à chaque essai de connexion."""
+        if message != self.last_report:
+            print(message)
+            self.last_report = message
 
     def read_events(self) -> Iterator[dict[str, int]]:
         """
@@ -14,7 +21,7 @@ class JoystickReader:
         """
         try:
             with open(self.device_path, "rb") as device:
-                print(f"Listening for events on {self.device_path}...")
+                self.report(f"Listening for events on {self.device_path}...")
                 while True:
                     event = device.read(self.EVENT_SIZE)
                     if not event:
@@ -30,11 +37,8 @@ class JoystickReader:
                         "number": number,
                     }
         except FileNotFoundError:
-            print(
-                f"""Device {self.device_path} not found. \
-Make sure the controller is connected."""
-            )
+            self.report(f"Device {self.device_path} not found. Waiting for the controller.")
         except PermissionError:
-            print("Permission denied. Try running the script with sudo.")
+            self.report("Permission denied. Try running the script with sudo.")
         except OSError as e:
-            print(f"Error accessing {self.device_path}: {e}")
+            self.report(f"Error accessing {self.device_path}: {e}")

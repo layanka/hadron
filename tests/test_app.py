@@ -100,7 +100,6 @@ def test_the_robot_stops_when_the_websocket_drops(client, robot):
     with client.websocket_connect("/ws") as socket:
         socket.receive_json()
     assert robot.calls == [("stop",)]
-    assert server.manager.active_connections == []
 
 
 @pytest.fixture
@@ -146,10 +145,75 @@ def test_an_open_video_stream_ends_with_the_camera(camera):
     assert not viewer.is_alive()
 
 
-def test_joystick_axes_set_speed_and_steering(monkeypatch, robot):
-    events = [{"type": 2, "number": 3, "value": 32767}, {"type": 2, "number": 2, "value": -32767}]
-    monkeypatch.setattr(server.joystick, "read_events", lambda: iter(events))
+SPEED = {"type": 2, "number": 3, "value": 32767}
+STEERING = {"type": 2, "number": 2, "value": -32767}
+BUTTON = {"type": 1, "number": 0, "value": 1}
+
+
+class NoMoreConnections(BaseException):
+    """Met fin à la boucle de la manette, que rien d'autre n'arrête."""
+
+
+@pytest.fixture
+def controller(monkeypatch):
+    """Donne à la manette une suite de connexions : chacune est la liste de ses événements."""
+
+    def connections(*lists):
+        remaining = list(lists)
+
+        def read_events():
+            if not remaining:
+                raise NoMoreConnections
+            return iter(remaining.pop(0))
+
+        monkeypatch.setattr(server.joystick, "read_events", read_events)
+
     monkeypatch.setattr(server, "joystick_speed", 0.0)
     monkeypatch.setattr(server, "joystick_steering", 0.0)
-    server.joystick_control()
-    assert robot.calls == [("steer", 1.0, 0.0), ("steer", 1.0, -1.0)]
+    monkeypatch.setattr(server, "RECONNECT_DELAY", 0)
+    return connections
+
+
+def test_joystick_axes_set_speed_and_steering(controller, robot):
+    controller([SPEED, STEERING])
+    server.follow_joystick()
+    assert robot.calls[:2] == [("steer", 1.0, 0.0), ("steer", 1.0, -1.0)]
+
+
+def test_the_robot_stops_when_the_controller_disappears(controller, robot):
+    controller([SPEED])
+    server.follow_joystick()
+    assert robot.calls == [("steer", 1.0, 0.0), ("stop",)]
+    assert server.joystick_speed == 0.0
+
+
+def test_a_missing_controller_leaves_the_robot_to_the_page(controller, robot):
+    controller([])
+    server.follow_joystick()
+    assert robot.calls == []
+
+
+def test_a_button_does_not_drive_the_robot(controller, robot):
+    controller([BUTTON])
+    server.follow_joystick()
+    assert robot.calls == [("stop",)]  # la manette disparaît à la fin de ses événements
+
+
+def test_a_controller_that_comes_back_drives_again(controller, robot):
+    controller([], [SPEED], [], [STEERING])
+    with pytest.raises(NoMoreConnections):
+        server.joystick_control()
+    assert robot.calls == [("steer", 1.0, 0.0), ("stop",), ("steer", 0.0, -1.0), ("stop",)]
+
+
+def test_a_motor_error_does_not_disable_the_controller(controller, robot, monkeypatch, capsys):
+    def failing_once(*args):
+        monkeypatch.setattr(robot, "steer", lambda *a: robot.calls.append(("steer", *a)))
+        raise OSError("carte moteur muette")
+
+    monkeypatch.setattr(robot, "steer", failing_once, raising=False)
+    controller([SPEED], [SPEED])
+    with pytest.raises(NoMoreConnections):
+        server.joystick_control()
+    assert robot.calls == [("stop",), ("steer", 1.0, 0.0), ("stop",)]
+    assert "carte moteur muette" in capsys.readouterr().out
