@@ -1,6 +1,7 @@
 """Tests du serveur web : routes, WebSocket, flux vidéo et cycle de vie de la caméra."""
 
 import threading
+import time
 from unittest.mock import MagicMock
 
 import app as server
@@ -39,20 +40,49 @@ def test_the_page_and_its_stylesheet_are_served(client):
     assert client.get("/static/styles.css").status_code == 200
 
 
+def send(socket, command):
+    """Envoie une commande, et attend que le serveur l'ait traitée."""
+    socket.receive_json()  # le statut, envoyé avant chaque commande
+    socket.send_json({"command": command})
+    return socket.receive_json()
+
+
 @pytest.mark.parametrize("direction", ["forward", "backward", "left", "right"])
 def test_a_direction_command_moves_the_robot(client, robot, direction):
-    assert client.get(f"/command/{direction}").status_code == 200
-    assert robot.calls == [(direction, 0.5)]
+    with client.websocket_connect("/ws") as socket:
+        send(socket, direction)
+        assert robot.calls == [(direction, 0.5)]
 
 
 def test_the_stop_command_stops_the_robot(client, robot):
-    client.get("/command/stop")
-    assert robot.calls == [("stop",)]
+    with client.websocket_connect("/ws") as socket:
+        send(socket, "stop")
+        assert robot.calls == [("stop",)]
 
 
 def test_an_unknown_command_never_reaches_the_robot(client, robot):
-    assert client.get("/command/explode").json() == {"message": "Commande inconnue"}
-    assert robot.calls == []
+    with client.websocket_connect("/ws") as socket:
+        send(socket, "explode")
+        assert robot.calls == []
+
+
+@pytest.mark.parametrize("command", ["forward", "steer"])
+def test_a_moving_robot_stops_when_its_driver_goes_silent(client, robot, monkeypatch, command):
+    monkeypatch.setattr(server, "SILENCE_LIMIT", 0.05)
+    with client.websocket_connect("/ws") as socket:
+        send(socket, command)
+        socket.receive_json()
+        socket.receive_json()  # le statut suivant ne vient qu'après l'arrêt
+        assert [name for name, *_ in robot.calls] == [command, "stop"]
+
+
+def test_the_silence_of_an_idle_page_leaves_the_robot_to_others(client, robot, monkeypatch):
+    monkeypatch.setattr(server, "SILENCE_LIMIT", 0.05)
+    with client.websocket_connect("/ws") as socket:
+        send(socket, "stop")
+        time.sleep(0.2)
+        send(socket, "forward")
+        assert robot.calls == [("stop",), ("forward", 0.5)]
 
 
 def test_websocket_commands_drive_the_robot(client, robot):
