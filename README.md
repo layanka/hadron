@@ -1,11 +1,6 @@
 # Hadron
 The goal is to build a robot with more and more capabilities.
 
-(May 21, 2025)
-To start the new FastAPI server:
-  python -m uvicorn app:app --host 0.0.0.0 --port 5000 --workers 2
-
-
 
 At this point (March 2025), the robot:
   - Is programmed with Python
@@ -62,11 +57,38 @@ sudo apt install swig
 sudo apt install liblgpio-dev
 ```
 
-You can then start the Flask server:
+You can then start the FastAPI server:
 
 ```bash
-uv run src/hadron/app.py
+uv run --extra robot src/hadron/app.py
 ```
+
+## Development
+
+The project uses the Python version in `.python-version` (3.13). It is not the latest stable one:
+`lgpio` and `rpi-libcamera` have no ARM wheel for it and are compiled on the Raspberry Pi, where
+nothing newer has been tried yet.
+
+No Raspberry Pi is needed to work on the code: the tests replace the hardware with fakes.
+
+```bash
+brew bundle              # once: prek, gitleaks, actionlint, shellcheck
+prek install             # once per clone: commit and push hooks
+prek run --all-files     # every hook, by hand
+
+uv run pytest -q --cov   # tests and coverage
+uv run ruff check .      # lint
+uv run ruff format .     # formatting
+uv run ty check          # typing
+```
+
+CI runs the same checks on every pull request, plus a search for secrets in the whole history.
+`main` only receives pull requests: the hooks refuse direct commits and pushes.
+Dependabot opens one pull request a week for Python and one for GitHub Actions. The `versions.yml`
+workflow opens an issue for the pinned versions Dependabot does not follow (uv, gitleaks).
+
+`src/hadron/mcp` is excluded from lint and typing: it targets an API that `fastmcp` does not provide
+and does not start. It needs a rewrite.
 
 ## Miscellaneous
 
@@ -86,7 +108,7 @@ Add the following lines to the new file:
 
 ```bash
 cd /home/USERNAME/PATH_TO_PROJECTDIR
-uv run src/hadron/app.py
+uv run --extra robot src/hadron/app.py
 ```
 
 Create a link in `/usr/local/bin/`:

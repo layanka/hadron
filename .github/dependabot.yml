@@ -1,0 +1,40 @@
+# Dependabot : le robot de GitHub qui ouvre une pull request quand une dépendance a une
+# nouvelle version. Ses PR passent par la CI et se relisent comme les autres.
+# Référence : https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+
+updates:
+  # Dépendances Python : pyproject.toml et uv.lock.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "America/Toronto"
+    # Une version publiée depuis moins de 7 jours n'est pas proposée : cela laisse le temps
+    # de repérer et de retirer une version piégée. Les correctifs de sécurité n'attendent pas.
+    cooldown:
+      default-days: 7
+    # L'étiquette qui dit « à traiter en premier ».
+    labels: ["mise-à-jour"]
+    # Une seule PR par semaine pour tout l'écosystème, au lieu d'une par paquet.
+    groups:
+      python:
+        patterns: ["*"]
+
+  # Actions des workflows, épinglées par empreinte : Dependabot met à jour l'empreinte
+  # et le commentaire de version qui la suit sur la même ligne.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "07:00"
+      timezone: "America/Toronto"
+    cooldown:
+      default-days: 7
+    labels: ["mise-à-jour"]
+    groups:
+      actions:
+        patterns: ["*"]

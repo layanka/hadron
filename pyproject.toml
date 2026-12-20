@@ -3,41 +3,78 @@ name = "hadron"
 version = "0.1.0"
 description = "Robot en devenir"
 readme = "README.md"
-requires-python = ">=3.12"
+# 3.13, et non la dernière version stable : lgpio et rpi-libcamera se compilent sur le
+# Raspberry Pi, faute de wheel, et rien n'y a encore été essayé avec une version plus récente.
+requires-python = ">=3.13"
 dependencies = [
-    "websockets>=15.0.1",
+    "fastapi>=0.160.0",
+    "jinja2>=3.1.6",
+    "uvicorn>=0.56.0",
+    "uvloop>=0.23.0",
+    "websockets>=17.4",
 ]
 
+# Le matériel : ne s'installe que sur le Raspberry Pi (`uv sync --extra robot`).
 [project.optional-dependencies]
 robot = [
-    "adafruit-circuitpython-crickit>=2.3.20",
-    "fastapi>=0.115.12",
-    "jinja2>=3.1.6",
+    "adafruit-circuitpython-crickit>=2.3.24",
     "lgpio>=0.2.2.0",
-    "picamera2>=0.3.27",
-    "uvicorn>=0.34.2",
-    "uvloop>=0.21.0",
+    "picamera2>=0.3.39",
 ]
-mcp = []
+
+[dependency-groups]
 dev = [
-    "pytest>=8.3.5",
-    "ruff>=0.11.2",
+    "httpx2>=2.16.2",  # requis par le client de test de FastAPI
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty==1.2.0",  # épinglé : préversion, une mise à jour peut changer les diagnostics
 ]
+
+[tool.ruff]
+line-length = 100
+# Le serveur MCP est écrit pour une interface que fastmcp n'offre pas (FastMCPServer) :
+# il ne démarre pas. Retirer cette exclusion, et celle de ty, quand il sera réécrit.
+extend-exclude = ["src/hadron/mcp"]
 
 [tool.ruff.lint]
 select = [
-    # pycodestyle
-    "E",
-    # Pyflakes
-    "F",
-    # pyupgrade
-    "UP",
-    # flake8-bugbear
-    "B",
-    # flake8-quotes
-    "Q",
-    # flake8-simplify
-    "SIM",
-    # isort
-    "I",
+    "E", "F", "I", "UP", "B", "SIM",
+    "Q",     # guillemets
+    "RUF",   # règles propres à ruff
+    "PT",    # style pytest
+    "S",     # sécurité (bandit)
+    "C4",    # compréhensions
+    "PERF",  # performance
+    "TC",    # imports réservés au typage
+    "ANN",   # annotations de type
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# S101 : assert est l'outil même de pytest. ANN : pytest injecte les fixtures par leur nom.
+"tests/**" = ["S101", "ANN"]
+
+[tool.ty.environment]
+root = ["src/hadron", "scripts"]
+
+[tool.ty.src]
+exclude = ["src/hadron/mcp"]
+
+# Ces modules n'existent que sur le Raspberry Pi.
+[tool.ty.analysis]
+allowed-unresolved-imports = ["adafruit_crickit", "libcamera.**", "picamera2.**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src/hadron", "scripts"]
+
+# Couverture, mesurée par `pytest --cov` (la CI le fait ; un `pytest` seul ne mesure rien).
+[tool.coverage.run]
+source = ["src/hadron"]
+omit = ["src/hadron/mcp/*"]
+branch = true  # compte aussi les branches d'un if jamais prises
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
