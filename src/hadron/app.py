@@ -21,13 +21,30 @@ from streamOutput import StreamingOutput
 
 SOURCE_DIR = Path(__file__).parent
 
+# Levé quand le serveur s'arrête
+stopping = threading.Event()
+
+# Une commande de la manette déjà en cours se termine avant l'arrêt final, jamais après
+drive_lock = threading.Lock()
+
+
+def halt() -> None:
+    """Immobilise le robot pour de bon : la manette ne peut plus relancer les moteurs."""
+    with drive_lock:
+        stopping.set()
+        robot.stop()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-    """Démarre la caméra avec le serveur, et la libère à l'arrêt."""
+    """Démarre la caméra avec le serveur. À l'arrêt, immobilise le robot et la libère."""
+    stopping.clear()
     camera_manager.setup_camera()
     yield
-    camera_manager.cleanup()
+    try:
+        halt()
+    finally:
+        camera_manager.cleanup()
 
 
 # Initialisation de FastAPI
@@ -42,6 +59,8 @@ templates = Jinja2Templates(directory=SOURCE_DIR / "templates")
 #   but the robot won't move.
 # Basically, just the camera will work.
 ##
+# The Crickit library resets the board when it is imported: a robot left moving by a crash
+#   stops when the server starts again.
 robot = RobotCar()
 if robot._dummy:
     print("Adafruit MotorHat not found. Running in dummy mode.")
@@ -125,7 +144,10 @@ def follow_joystick() -> None:
                 joystick_speed = event["value"] / 32767.0  # Normalize to [-1, 1]
             else:
                 continue
-            robot.steer(joystick_speed, joystick_steering)
+            with drive_lock:
+                if stopping.is_set():
+                    break
+                robot.steer(joystick_speed, joystick_steering)
 
             # To make sure we don,t overload the CPU
             time.sleep(0.01)
@@ -138,12 +160,12 @@ def follow_joystick() -> None:
 
 def joystick_control() -> None:
     """Attend la manette, la suit, et l'attend de nouveau si elle disparaît."""
-    while True:
+    while not stopping.is_set():
         try:
             follow_joystick()
         except Exception as e:  # une erreur passagère de la carte moteur, par exemple
             print(f"Erreur pendant la conduite à la manette : {e}")
-        time.sleep(RECONNECT_DELAY)
+        stopping.wait(RECONNECT_DELAY)
 
 
 # Modifier generate_videostream pour utiliser camera_manager

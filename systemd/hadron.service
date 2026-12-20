@@ -1,0 +1,15 @@
+# Lance le serveur du robot dès que le Raspberry Pi démarre. Installation : voir le README.
+# Service d'utilisateur : %h est le dossier personnel, et rien ne tourne en administrateur.
+[Unit]
+Description=Serveur du robot Hadron
+
+[Service]
+WorkingDirectory=%h/Code/hadron
+ExecStart=%h/Code/hadron/.venv/bin/python src/hadron/app.py
+# Sans cela, les messages n'arrivent au journal que par blocs.
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

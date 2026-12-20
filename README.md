@@ -94,44 +94,29 @@ and does not start. It needs a rewrite.
 
 ## Miscellaneous
 
-### Automatic server start at the connection of a game controller
+### Start the server with the Raspberry Pi
 
-You can use `udev` to automatically start the Flask server when a game controller connection is established.
-
-Create a script that starts your server:
-
-```bash
-cd ~/.local/bin/
-nano trigger_bot_on_joystick.sh
-sudo chmod +x trigger_bot_on_joystick.sh
-```
-
-Add the following lines to the new file:
+`systemd/hadron.service` starts the server at boot, and again if it crashes. It expects the project in
+`~/Code/hadron`, with its virtual environment in `.venv`. On the Raspberry Pi, in the project directory:
 
 ```bash
-cd /home/USERNAME/PATH_TO_PROJECTDIR
-uv run --extra robot src/hadron/app.py
+mkdir -p ~/.config/systemd/user
+ln -s ~/Code/hadron/systemd/hadron.service ~/.config/systemd/user/
+sudo loginctl enable-linger "$USER"   # start at boot, without waiting for a login
+systemctl --user daemon-reload
+systemctl --user enable --now hadron
 ```
 
-Create a link in `/usr/local/bin/`:
+Turn on the motor battery first, then the Raspberry Pi, then the game controller. If the Crickit has no
+power when the server starts, the page and the video work but the robot does not move: turn it on, then
+restart the server. The controller can be turned on, or come back, at any time.
 
 ```bash
-cd /usr/local/bin
-sudo ln ~/.local/bin/trigger_bot_on_joystick.sh
+systemctl --user status hadron     # is it running?
+journalctl --user-unit hadron -f   # messages, live (lost when the Pi restarts)
+systemctl --user restart hadron    # after a code update
+systemctl --user stop hadron       # stops the motors too; do it before starting the server by hand
+systemctl --user disable hadron    # no longer start at boot
 ```
 
-Create or add the following line to `/etc/udev/rules.d/80-local.rules`:
-
-```bash
-KERNEL=="js0", SUBSYSTEM=="input", ACTION=="add", RUN+="/usr/local/bin/trigger_bot_on_joystick.sh"
-```
-
-Finally, if `sudo uv` does not work, create a link:
-
-```bash
-cd /usr/local/bin
-sudo ln ~/.local/bin/uv uv
-```
-
-Restart your Raspberry Pi and upon turning on your controller, the Flask server will automatically start.
-Note: The server starts and we can control the robot by joystick, however, the website is not accessible. To be verified.
+Anyone on the same network can open the page and drive the robot.
