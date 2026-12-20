@@ -1,7 +1,9 @@
 # Relecture : une session neuve de Claude relit chaque pull request et la commente.
 # Elle ne modifie rien et ne fusionne rien. Sa consigne est dans .github/relecture.md.
 #
-# Seul workflow qui détient un secret : la clé API ANTHROPIC_API_KEY_RELECTEUR.
+# Aucune clé API n'est stockée. GitHub signe un jeton qui prouve d'où vient l'exécution, et
+# Anthropic l'échange contre un accès de quelques minutes. La règle « hadron-relecture », dans
+# la console Anthropic, n'accepte que les pull requests de ce dépôt déclenchées par layanka.
 name: Relecture
 
 on:
@@ -14,6 +16,7 @@ permissions:
   contents: read # lire le code de la PR
   pull-requests: write # lire la PR et y poster les commentaires
   issues: read # lire l'issue liée par « Closes #N »
+  id-token: write # demander à GitHub le jeton d'identité ; ne donne aucun droit sur le dépôt
 
 # Un nouveau push annule la relecture en cours : elle porterait sur un diff dépassé.
 concurrency:
@@ -23,8 +26,8 @@ concurrency:
 jobs:
   relire:
     name: Relire la PR
-    # Le dépôt est public. Seules les branches du dépôt lui-même sont relues : GitHub ne
-    # donne les secrets ni aux PR venues d'une copie (fork), ni à celles de Dependabot.
+    # Le dépôt est public. Seules les branches du dépôt lui-même sont relues : ni les PR venues
+    # d'une copie (fork), ni celles de Dependabot, que la règle d'Anthropic refuserait aussi.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login != 'dependabot[bot]'
@@ -42,7 +45,11 @@ jobs:
       - name: Relire avec Claude
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY_RELECTEUR }}
+          # Des identifiants, pas des secrets : seuls, ils ne donnent aucun accès.
+          anthropic_federation_rule_id: fdrl_015bMHvuyW9SywiztthvyuUJ
+          anthropic_organization_id: 59745834-98cb-4256-8e81-eaeb33e83c88
+          anthropic_service_account_id: svac_013jg2phaWTE5vdf758eZimo
+          anthropic_workspace_id: wrkspc_014Dwst4FnAdFm7xbAxPnywr
           github_token: ${{ github.token }}
           prompt: |
             Dépôt : ${{ github.repository }}

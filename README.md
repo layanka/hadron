@@ -84,7 +84,7 @@ uv run ty check          # typing
 
 CI runs the same checks on every pull request, plus a search for secrets in the whole history.
 Claude also reviews each pull request opened from a branch of this repository (`relecture.yml`). It
-only comments. It needs the `ANTHROPIC_API_KEY_RELECTEUR` repository secret.
+only comments, and it signs in to the Claude API without a stored key (workload identity federation).
 `main` only receives pull requests: the hooks refuse direct commits and pushes.
 Dependabot opens one pull request a week for Python and one for GitHub Actions. The `versions.yml`
 workflow opens an issue for the pinned versions Dependabot does not follow (uv, gitleaks).
