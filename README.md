@@ -113,7 +113,7 @@ restart the server. The controller can be turned on, or come back, at any time.
 
 ```bash
 systemctl --user status hadron     # is it running?
-journalctl --user -u hadron -f     # messages, live
+journalctl --user-unit hadron -f   # messages, live (lost when the Pi restarts)
 systemctl --user restart hadron    # after a code update
 systemctl --user stop hadron       # stops the motors too; do it before starting the server by hand
 systemctl --user disable hadron    # no longer start at boot
