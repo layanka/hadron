@@ -95,6 +95,9 @@ class CameraManager:
                 self.picam2.close()
             except Exception as e:
                 print(f"Erreur à l'arrêt de la caméra: {e}")
+            self.picam2 = None
+            with self.output.condition:
+                self.output.condition.notify_all()  # libère les flux vidéo en attente d'une image
 
 
 # Créer une instance unique
@@ -133,7 +136,7 @@ joystick_thread.start()
 # Modifier generate_videostream pour utiliser camera_manager
 def generate_videostream() -> Iterator[bytes]:
     try:
-        while True:
+        while camera_manager.picam2 is not None:
             with camera_manager.output.condition:
                 if not camera_manager.output.condition.wait(timeout=2.0):
                     continue
@@ -245,10 +248,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 # Modifier le démarrage pour n'utiliser qu'un seul worker
 if __name__ == "__main__":
     uvicorn.run(
-        "app:app",
+        app,  # et non "app:app", qui chargerait ce module une seconde fois
         host="0.0.0.0",  # noqa: S104 - le robot se pilote depuis le réseau local
         port=5000,
         reload=False,
         workers=1,  # Réduit à 1 worker
         loop="uvloop",
+        timeout_graceful_shutdown=1,  # un flux vidéo ouvert ne se termine jamais de lui-même
     )
