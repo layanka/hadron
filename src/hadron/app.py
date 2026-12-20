@@ -180,25 +180,6 @@ async def video_feed() -> StreamingResponse:
     )
 
 
-# WebSocket connection manager
-class ConnectionManager:
-    def __init__(self) -> None:
-        self.active_connections: list[WebSocket] = []
-
-    async def connect(self, websocket: WebSocket) -> None:
-        await websocket.accept()
-        self.active_connections.append(websocket)
-
-    def disconnect(self, websocket: WebSocket) -> None:
-        self.active_connections.remove(websocket)
-
-    async def broadcast(self, message: str) -> None:
-        for connection in self.active_connections:
-            await connection.send_text(message)
-
-
-manager = ConnectionManager()
-
 # Un robot en mouvement s'arrête après ce silence, en secondes. La page répète sa commande
 # toutes les 250 ms : trop court, un simple ralentissement du Wi-Fi l'arrêterait.
 SILENCE_LIMIT = 1.0
@@ -207,7 +188,7 @@ SILENCE_LIMIT = 1.0
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     """Suit les commandes d'un client, et arrête le robot dès que ce client se tait ou part."""
-    await manager.connect(websocket)
+    await websocket.accept()
     moving = False
     try:
         while True:
@@ -251,7 +232,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     except Exception as e:
         print(f"WebSocket error: {e}")
     finally:
-        manager.disconnect(websocket)
         robot.stop()
 
 

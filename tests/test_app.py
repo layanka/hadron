@@ -100,7 +100,6 @@ def test_the_robot_stops_when_the_websocket_drops(client, robot):
     with client.websocket_connect("/ws") as socket:
         socket.receive_json()
     assert robot.calls == [("stop",)]
-    assert server.manager.active_connections == []
 
 
 @pytest.fixture
