@@ -151,13 +151,23 @@ STEERING = {"type": 2, "number": 2, "value": -32767}
 BUTTON = {"type": 1, "number": 0, "value": 1}
 
 
+class NoMoreConnections(BaseException):
+    """Met fin à la boucle de la manette, que rien d'autre n'arrête."""
+
+
 @pytest.fixture
 def controller(monkeypatch):
     """Donne à la manette une suite de connexions : chacune est la liste de ses événements."""
 
     def connections(*lists):
-        remaining = iter(lists)
-        monkeypatch.setattr(server.joystick, "read_events", lambda: iter(next(remaining)))
+        remaining = list(lists)
+
+        def read_events():
+            if not remaining:
+                raise NoMoreConnections
+            return iter(remaining.pop(0))
+
+        monkeypatch.setattr(server.joystick, "read_events", read_events)
 
     monkeypatch.setattr(server, "joystick_speed", 0.0)
     monkeypatch.setattr(server, "joystick_steering", 0.0)
@@ -192,6 +202,19 @@ def test_a_button_does_not_drive_the_robot(controller, robot):
 
 def test_a_controller_that_comes_back_drives_again(controller, robot):
     controller([], [SPEED], [], [STEERING])
-    with pytest.raises(StopIteration):  # plus de connexion prévue : fin de la boucle
+    with pytest.raises(NoMoreConnections):
         server.joystick_control()
     assert robot.calls == [("steer", 1.0, 0.0), ("stop",), ("steer", 0.0, -1.0), ("stop",)]
+
+
+def test_a_motor_error_does_not_disable_the_controller(controller, robot, monkeypatch, capsys):
+    def failing_once(*args):
+        monkeypatch.setattr(robot, "steer", lambda *a: robot.calls.append(("steer", *a)))
+        raise OSError("carte moteur muette")
+
+    monkeypatch.setattr(robot, "steer", failing_once, raising=False)
+    controller([SPEED], [SPEED])
+    with pytest.raises(NoMoreConnections):
+        server.joystick_control()
+    assert robot.calls == [("stop",), ("steer", 1.0, 0.0), ("stop",)]
+    assert "carte moteur muette" in capsys.readouterr().out

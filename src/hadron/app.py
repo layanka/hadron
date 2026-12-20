@@ -139,7 +139,10 @@ def follow_joystick() -> None:
 def joystick_control() -> None:
     """Attend la manette, la suit, et l'attend de nouveau si elle disparaît."""
     while True:
-        follow_joystick()
+        try:
+            follow_joystick()
+        except Exception as e:  # une erreur passagère de la carte moteur, par exemple
+            print(f"Erreur pendant la conduite à la manette : {e}")
         time.sleep(RECONNECT_DELAY)
 
 
