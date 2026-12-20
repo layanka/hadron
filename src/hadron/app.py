@@ -91,12 +91,18 @@ class CameraManager:
 
         self.picam2 = Picamera2()
         config = self.picam2.create_video_configuration(
-            main={"size": (320, 240), "format": "RGB888"},
+            main={"size": (640, 360), "format": "RGB888"},  # JpegEncoder refuse YUV420
+            # Le capteur entier, à 56 i/s au plus. Son mode plus rapide rogne le champ de vision.
+            sensor={"output_size": (2304, 1296), "bit_depth": 10},
             buffer_count=4,
             controls={
-                "FrameRate": 15.0,
-                "FrameDurationLimits": (66666, 66666),
-                "AfMode": controls.AfModeEnum.Continuous,
+                "FrameDurationLimits": (20000, 20000),  # en microsecondes : 50 i/s
+                # Mise au point fixe, en dioptries (1 / 0,8 = 1,25 m) : net d'environ 60 cm à
+                # l'infini, sans les flous d'un autofocus qui cherche pendant que le robot roule.
+                "AfMode": controls.AfModeEnum.Manual,
+                "LensPosition": 0.8,
+                # Moins de flou de bougé, contre plus de bruit quand la lumière baisse
+                "AeExposureMode": controls.AeExposureModeEnum.Short,
                 "NoiseReductionMode": controls.draft.NoiseReductionModeEnum.Minimal,
                 "Brightness": 0.0,
                 "Contrast": 1.1,

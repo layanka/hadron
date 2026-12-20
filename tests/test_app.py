@@ -136,6 +136,13 @@ def test_the_video_stream_wraps_each_frame(monkeypatch, camera):
     assert chunk.endswith(b"\r\njpeg\r\n")
 
 
+def test_a_large_frame_is_kept_whole():
+    output = server.StreamingOutput()
+    large_frame = bytes(100_000)
+    output.write(large_frame)
+    assert output.frame == large_frame
+
+
 def test_an_open_video_stream_ends_with_the_camera(camera):
     server.camera_manager.setup_camera()
     viewer = threading.Thread(target=lambda: list(server.generate_videostream()), daemon=True)
