@@ -241,8 +241,9 @@ def test_a_held_stick_is_ignored_once_the_server_stops(controller, robot):
 
 
 def test_the_final_stop_waits_for_a_command_in_progress(controller, robot, monkeypatch):
+    closing = threading.Thread(target=server.halt)
+
     def slow_steer(*args):
-        closing = threading.Thread(target=server.halt)
         closing.start()
         closing.join(timeout=0.2)  # le serveur se ferme pendant la commande
         robot.calls.append(("steer", *args))
@@ -250,6 +251,7 @@ def test_the_final_stop_waits_for_a_command_in_progress(controller, robot, monke
     monkeypatch.setattr(robot, "steer", slow_steer, raising=False)
     controller([SPEED])
     server.follow_joystick()
+    closing.join()
     assert robot.calls[0] == ("steer", 1.0, 0.0)
     assert robot.calls[-1] == ("stop",)
 

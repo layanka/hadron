@@ -59,6 +59,8 @@ templates = Jinja2Templates(directory=SOURCE_DIR / "templates")
 #   but the robot won't move.
 # Basically, just the camera will work.
 ##
+# The Crickit library resets the board when it is imported: a robot left moving by a crash
+#   stops when the server starts again.
 robot = RobotCar()
 if robot._dummy:
     print("Adafruit MotorHat not found. Running in dummy mode.")
