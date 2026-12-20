@@ -21,12 +21,18 @@ from streamOutput import StreamingOutput
 
 SOURCE_DIR = Path(__file__).parent
 
+# Levé quand le serveur s'arrête
+stopping = threading.Event()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-    """Démarre la caméra avec le serveur, et la libère à l'arrêt."""
+    """Démarre la caméra avec le serveur. À l'arrêt, immobilise le robot et la libère."""
+    stopping.clear()
     camera_manager.setup_camera()
     yield
+    stopping.set()  # la manette ne doit plus relancer les moteurs
+    robot.stop()
     camera_manager.cleanup()
 
 
@@ -116,6 +122,8 @@ def follow_joystick() -> None:
     try:
         for event in joystick.read_events():
             connected = True
+            if stopping.is_set():
+                break
             if not joystick_active or event["type"] != 2:  # seuls les axes conduisent
                 continue
 
@@ -138,12 +146,12 @@ def follow_joystick() -> None:
 
 def joystick_control() -> None:
     """Attend la manette, la suit, et l'attend de nouveau si elle disparaît."""
-    while True:
+    while not stopping.is_set():
         try:
             follow_joystick()
         except Exception as e:  # une erreur passagère de la carte moteur, par exemple
             print(f"Erreur pendant la conduite à la manette : {e}")
-        time.sleep(RECONNECT_DELAY)
+        stopping.wait(RECONNECT_DELAY)
 
 
 # Modifier generate_videostream pour utiliser camera_manager

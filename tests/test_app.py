@@ -171,6 +171,7 @@ def controller(monkeypatch):
     monkeypatch.setattr(server, "joystick_speed", 0.0)
     monkeypatch.setattr(server, "joystick_steering", 0.0)
     monkeypatch.setattr(server, "RECONNECT_DELAY", 0)
+    server.stopping.clear()
     return connections
 
 
@@ -217,3 +218,23 @@ def test_a_motor_error_does_not_disable_the_controller(controller, robot, monkey
         server.joystick_control()
     assert robot.calls == [("stop",), ("steer", 1.0, 0.0), ("stop",)]
     assert "carte moteur muette" in capsys.readouterr().out
+
+
+def test_the_robot_stops_with_the_server(controller, robot):
+    controller([SPEED])
+    with TestClient(server.app):
+        assert robot.calls == []
+    assert robot.calls == [("stop",)]
+    server.joystick_control()  # la manette ne relance pas le robot
+    assert robot.calls == [("stop",)]
+
+
+def test_a_held_stick_is_ignored_once_the_server_stops(controller, robot):
+    def held_stick():
+        yield SPEED
+        server.stopping.set()
+        yield SPEED
+
+    controller(held_stick())
+    server.joystick_control()
+    assert robot.calls == [("steer", 1.0, 0.0), ("stop",)]
