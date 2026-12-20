@@ -48,7 +48,11 @@
                     const current = nextCommand;
                     nextCommand = null;
                     try {
-                        const response = await fetch('/command/' + current, { keepalive: true });
+                        const response = await fetch('/command/' + current, {
+                            keepalive: true,
+                            cache: 'no-store', // sinon le navigateur met en file les requêtes identiques
+                            signal: AbortSignal.timeout(1000), // une requête bloquée retiendrait l'arrêt
+                        });
                         document.getElementById('messages').innerText = (await response.json()).message;
                     } catch {
                         nextCommand ??= current; // un arrêt perdu doit être renvoyé
