@@ -4,7 +4,7 @@ The goal is to build a robot with more and more capabilities.
 
 At this point (March 2025), the robot:
   - Is programmed with Python
-  - Can be controlled through a web page (Flask server) which allows to control it via a touch joystick on your phone, the arrow keys of your keyboard or a bluetooth game controller.
+  - Can be controlled through a web page (FastAPI server) which allows to control it via a touch joystick on your phone, the arrow keys of your keyboard or a bluetooth game controller.
   - Streams live video on the web page
 
 #### For hardware, it is based on:
@@ -32,42 +32,55 @@ Note that nothing fits perfectly here: Staking 3 boards requires extra parts (pi
 
 ## Getting Started
 
-You can install `uv` by following: [installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
-
-To install `picamera2` under `uv`, you will need to run the following commands before starting `uv run`:
-
-```bash
-sudo apt update && sudo apt upgrade
-sudo apt install libcap-dev libatlas-base-dev ffmpeg libopenjp2-7
-sudo apt install libcamera-dev
-sudo apt install libkms++-dev libfmt-dev libdrm-dev
-```
-
-Then, in the cloned directory on your machine:
+Tested on a Raspberry Pi 5 with Raspberry Pi OS Lite (64-bit), based on Debian 13. Enable I2C for the
+Crickit, then install the system packages:
 
 ```bash
-uv pip install wheel
-uv pip install rpi-libcamera rpi-kms picamera2
+sudo raspi-config nonint do_i2c 0
+sudo apt install -y --no-install-recommends git i2c-tools joystick rpicam-apps-lite \
+  python3-libcamera python3-picamera2 python3-dev build-essential swig liblgpio-dev
+sudo reboot
 ```
 
-You will also need `lgpio`:
+The camera modules come from these packages: `rpi-libcamera`, from PyPI, no longer builds against the
+`libcamera` of Debian 13. `swig` and `liblgpio-dev` are there to build `lgpio`.
+
+Check the hardware, with the Crickit powered on:
 
 ```bash
-sudo apt install swig
-sudo apt install liblgpio-dev
+i2cdetect -y 1                 # the Crickit answers at address 49
+rpicam-hello --list-cameras    # the camera is listed
 ```
 
-You can then start the FastAPI server:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), log in again so that it is
+found, then:
 
 ```bash
-uv run --extra robot src/hadron/app.py
+git clone https://github.com/layanka/hadron.git ~/Code/hadron
+cd ~/Code/hadron
+uv venv --python /usr/bin/python3 --system-site-packages
+uv sync --extra robot --no-dev
 ```
+
+`--system-site-packages` lets the project see the camera modules of the system, which only exist for
+its own Python: hence `/usr/bin/python3`.
+
+Start the server, wheels off the ground the first time:
+
+```bash
+uv run --no-sync src/hadron/app.py
+```
+
+`--no-sync` keeps `uv` from syncing again without `--extra robot`, which would remove the hardware
+packages. To start the server at boot instead, see
+[Start the server with the Raspberry Pi](#start-the-server-with-the-raspberry-pi).
 
 ## Development
 
-The project uses the Python version in `.python-version` (3.13). It is not the latest stable one:
-`lgpio` and `rpi-libcamera` have no ARM wheel for it and are compiled on the Raspberry Pi, where
-nothing newer has been tried yet.
+The project uses the Python version in `.python-version` (3.13), the one Debian 13 provides. It is not
+the latest stable one: the `python3-libcamera` package is built for that version only, and the robot
+cannot use another. Move to a newer Python once the system of the Raspberry Pi provides this package
+for it; `find /usr/lib/python3 -name "_libcamera*.so"` shows the version it is built for.
 
 No Raspberry Pi is needed to work on the code: the tests replace the hardware with fakes.
 

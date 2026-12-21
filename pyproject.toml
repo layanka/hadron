@@ -3,8 +3,9 @@ name = "hadron"
 version = "0.1.0"
 description = "Robot en devenir"
 readme = "README.md"
-# 3.13, et non la dernière version stable : lgpio et rpi-libcamera se compilent sur le
-# Raspberry Pi, faute de wheel, et rien n'y a encore été essayé avec une version plus récente.
+# 3.13, et non la dernière version stable : c'est celle de Debian 13, la seule pour laquelle
+# le paquet python3-libcamera du Raspberry Pi est compilé. Monter de version quand le système
+# le fournira pour une plus récente (voir le README). .python-version fixe la 3.13.
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.160.0",
