@@ -8,9 +8,9 @@ readme = "README.md"
 # le fournira pour une plus récente (voir le README). .python-version fixe la 3.13.
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi>=0.160.0",
+    "fastapi>=0.168.3",
     "jinja2>=3.1.6",
-    "uvicorn>=0.56.0",
+    "uvicorn>=0.58.0",
     "uvloop>=0.23.0",
     "websockets>=17.4",
 ]
@@ -28,8 +28,8 @@ dev = [
     "httpx2>=2.16.2",  # requis par le client de test de FastAPI
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.17.6",
-    "ty==1.4.0",  # épinglé : préversion, une mise à jour peut changer les diagnostics
+    "ruff>=0.17.8",
+    "ty==1.5.0",  # épinglé : préversion, une mise à jour peut changer les diagnostics
 ]
 
 [tool.ruff]
